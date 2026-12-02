@@ -4,13 +4,14 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type FormEvent,
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { CloseIcon, PinIcon, SearchIcon } from '@/components/icons';
+import { PinIcon, SearchIcon } from '@/components/icons';
 import { api } from '@/features/api/client';
 import { toiletName } from '@/features/toilets/format';
 import type { ToiletPin } from '@/features/toilets/types';
@@ -150,6 +151,7 @@ export function PlaceSearch({
   const debounceTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const skipNextSearch = useRef(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  const resultsPanelRef = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<SearchResult[]>([]);
   const [open, setOpen] = useState(false);
@@ -157,6 +159,7 @@ export function PlaceSearch({
   const [failed, setFailed] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
   const [focused, setFocused] = useState(false);
+  const [resultsNeedScrollbar, setResultsNeedScrollbar] = useState(false);
 
   useEffect(
     () => () => {
@@ -327,10 +330,31 @@ export function PlaceSearch({
   useEffect(() => {
     onResultsOpenChange?.(hasPanel);
   }, [hasPanel, onResultsOpenChange]);
+
+  // Reserve desktop scrollbar space only after the panel actually overflows. This keeps short
+  // result lists symmetrical while preventing hovered rows from sitting under a live scrollbar.
+  useLayoutEffect(() => {
+    const panel = resultsPanelRef.current;
+    if (!panel) {
+      setResultsNeedScrollbar(false);
+      return;
+    }
+
+    const updateScrollbarNeed = () => {
+      setResultsNeedScrollbar(panel.scrollHeight > panel.clientHeight);
+    };
+    updateScrollbarNeed();
+
+    const observer = new ResizeObserver(updateScrollbarNeed);
+    observer.observe(panel);
+    return () => observer.disconnect();
+  }, [failed, hasPanel, loading, results.length, resultsPortal]);
+
   const resultPanelClass = resultsClassName || 'max-h-[min(29rem,calc(100dvh-10rem))]';
   const resultsPanel = hasPanel ? (
     <div
-      className={`shadow-float bg-surface pointer-events-auto mt-2 overflow-y-auto rounded-2xl p-1.5 ${resultPanelClass}`}
+      ref={resultsPanelRef}
+      className={`clean-scrollbar ${resultsNeedScrollbar ? 'clean-scrollbar--overflowing' : ''} shadow-float bg-surface pointer-events-auto mt-2 overflow-y-auto rounded-2xl p-1.5 ${resultPanelClass}`}
     >
       {loading ? (
         <p role="status" className="text-ink-soft px-3 py-2.5 text-sm">
@@ -381,7 +405,7 @@ export function PlaceSearch({
       >
         <input
           ref={inputRef}
-          type="search"
+          type="text"
           role="combobox"
           value={query}
           onChange={(event) => {
@@ -410,26 +434,8 @@ export function PlaceSearch({
           autoComplete="off"
           maxLength={onSelectToilet ? 100 : undefined}
           disabled={disabled}
-          className="place-search-input placeholder:text-ink-soft min-w-0 flex-1 bg-transparent px-2 text-[15px] outline-none disabled:cursor-not-allowed"
+          className="place-search-input placeholder:text-ink-soft min-w-0 flex-1 appearance-none border-0 bg-transparent px-2 text-[15px] outline-none disabled:cursor-not-allowed"
         />
-        {query && !disabled && (
-          <button
-            type="button"
-            onClick={() => {
-              requestId.current += 1;
-              setQuery('');
-              setResults([]);
-              closeResults();
-              setLoading(false);
-              setFailed(false);
-              setActiveIndex(-1);
-            }}
-            className="text-ink-soft hover:text-ink flex h-8 w-8 shrink-0 items-center justify-center rounded-full"
-            aria-label={t('search.clear')}
-          >
-            <CloseIcon />
-          </button>
-        )}
         <kbd
           aria-hidden="true"
           className="border-water/50 text-water/50 ml-1 hidden h-5 w-5 shrink-0 items-center justify-center rounded border text-xs font-semibold sm:flex"

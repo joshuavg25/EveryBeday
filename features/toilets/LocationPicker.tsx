@@ -108,7 +108,7 @@ export function LocationPicker({
           onSelect={moveToSearchResult}
           className="w-full"
           resultsPortal={resultsPortal}
-          resultsClassName="clean-scrollbar absolute inset-x-3 top-px z-20 mt-0 max-h-[calc(100%-1rem)]"
+          resultsClassName="absolute inset-x-3 top-px z-20 mt-0 max-h-[calc(100%-1rem)]"
         />
 
         <div
