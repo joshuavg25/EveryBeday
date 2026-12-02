@@ -10,6 +10,7 @@ import { AccountMenu } from '@/features/auth/AccountMenu';
 import type { ToiletPin } from '@/features/toilets/types';
 import { useI18n } from '@/i18n/I18nProvider';
 import { getPosition, PIN, SEOUL_CITY_HALL, useKakao } from './kakao';
+import { PlaceSearch } from './PlaceSearch';
 import { ToiletSheet } from './ToiletSheet';
 import {
   filterQuery,
@@ -35,8 +36,11 @@ export function MapScreen() {
   const [myLocation, setMyLocation] = useState<LatLng | null>(null);
   const [finding, setFinding] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [filtersCloseImmediately, setFiltersCloseImmediately] = useState(false);
+  const [searchResultsOpen, setSearchResultsOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const filterCloseAnimationFrame = useRef<number>(undefined);
 
   const { toilets, failed, settled } = useToilets(bbox, filters, version);
   const latest = selected && toilets.find((toilet) => toilet.id === selected.id);
@@ -149,6 +153,29 @@ export function MapScreen() {
     setFilters((f) => ({ ...f, [key]: !f[key] }));
   const toggleGender = (gender: 'male' | 'female') =>
     setFilters((f) => ({ ...f, gender: f.gender === gender ? null : gender }));
+  const handleSearchPanelOpenRequest = useCallback(() => {
+    setFiltersCloseImmediately(true);
+    setFiltersOpen(false);
+    if (filterCloseAnimationFrame.current !== undefined) {
+      cancelAnimationFrame(filterCloseAnimationFrame.current);
+    }
+    filterCloseAnimationFrame.current = requestAnimationFrame(() => {
+      filterCloseAnimationFrame.current = undefined;
+      setFiltersCloseImmediately(false);
+    });
+  }, []);
+  const toggleFilterMenu = useCallback(() => {
+    const willOpen = !filtersOpen;
+    if (willOpen) setSearchResultsOpen(false);
+    setFiltersOpen(willOpen);
+  }, [filtersOpen]);
+  useEffect(() => {
+    return () => {
+      if (filterCloseAnimationFrame.current !== undefined) {
+        cancelAnimationFrame(filterCloseAnimationFrame.current);
+      }
+    };
+  }, []);
 
   if (sdkError) {
     return (
@@ -220,9 +247,9 @@ export function MapScreen() {
         </Map>
       )}
 
-      {/* Top: brand, account menu, filters. Empty areas let touches through to the map. */}
-      <div className="pointer-events-none absolute inset-x-0 top-0 z-20 space-y-2.5 pt-3">
-        <div className="flex items-center justify-between px-3">
+      {/* Top: brand, place search, account menu, filters. Empty areas let touches through. */}
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-20 space-y-2.5 px-3 pt-[calc(0.75rem+env(safe-area-inset-top))]">
+        <div className="flex items-center justify-between">
           <h1 className="shadow-float text-ink bg-surface pointer-events-auto flex h-11 items-center gap-1.5 rounded-full pr-4 pl-3 text-[17px] font-bold tracking-tight">
             <DropletIcon className="text-water" fill="currentColor" strokeWidth={0} />
             {t('common.appName')}
@@ -232,17 +259,28 @@ export function MapScreen() {
           </div>
         </div>
 
-        <div className="pointer-events-none flex items-start gap-2 px-3 pb-2">
+        <div className="pointer-events-none relative mx-auto flex w-full max-w-xl items-start gap-2">
           <button
             type="button"
             aria-label={t('filters.label')}
             aria-expanded={filtersOpen}
             aria-controls="map-filters"
-            onClick={() => setFiltersOpen((open) => !open)}
+            onClick={toggleFilterMenu}
             className={`shadow-float text-ink bg-surface hover:bg-foam pointer-events-auto flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors ${filtersOpen ? 'text-water' : ''}`}
           >
             <FilterIcon />
           </button>
+
+          <PlaceSearch
+            disabled={sdkLoading || !map}
+            toiletFilters={filterQuery(filters)}
+            onSelectToilet={(toilet) => select(toilet, 3)}
+            onResultsOpenChange={setSearchResultsOpen}
+            onResultsOpenRequest={handleSearchPanelOpenRequest}
+            resultsForcedClosed={filtersOpen}
+            className="pointer-events-auto relative z-10 min-w-0 flex-1"
+            resultsClassName="-ml-[3.25rem] w-[calc(100%+3.25rem)] max-h-[min(29rem,calc(100dvh-10rem))] sm:ml-0 sm:w-full"
+          />
 
           <div
             id="map-filters"
@@ -250,7 +288,7 @@ export function MapScreen() {
             aria-label={t('filters.label')}
             aria-hidden={!filtersOpen}
             inert={!filtersOpen}
-            className={`no-scrollbar pointer-events-auto flex min-w-0 gap-2 overflow-x-auto pt-1 transition-[translate,opacity] duration-200 ease-in-out motion-reduce:transition-none ${filtersOpen ? 'translate-x-0 opacity-100' : 'pointer-events-none -translate-x-3 opacity-0'}`}
+            className={`no-scrollbar pointer-events-auto absolute inset-x-0 top-[calc(2.75rem+0.5rem)] z-0 flex gap-2 overflow-x-auto transition-[translate,opacity] ${filtersCloseImmediately ? 'duration-0' : 'duration-200'} ease-in-out motion-reduce:transition-none ${filtersOpen ? 'translate-x-0 opacity-100' : 'pointer-events-none -translate-x-3 opacity-0'}`}
           >
             <Chip shadow={false} pressed={filters.open24h} onToggle={() => toggle('open24h')}>
               {t('filters.open24h')}
@@ -284,7 +322,11 @@ export function MapScreen() {
         {(toast ?? status) && (
           <p
             role="status"
-            className="shadow-float mx-auto w-fit max-w-[calc(100%-1.5rem)] rounded-2xl bg-[#0f2a2e] px-4 py-2 text-center text-sm text-white"
+            className={`shadow-float mx-auto w-fit max-w-[calc(100%-1.5rem)] rounded-2xl bg-[#0f2a2e] px-4 py-2 text-center text-sm text-white ${
+              // Filter chips are absolutely positioned, so their row is always reserved.
+              // An open result panel stays in normal flow and instead pushes this toast down.
+              searchResultsOpen ? '' : 'translate-y-[3.6rem]'
+            }`}
           >
             {toast ?? status}
           </p>
@@ -293,7 +335,9 @@ export function MapScreen() {
 
       {/* Bottom: map actions, then the sheet for the picked toilet */}
       <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex flex-col gap-3">
-        <div className={`flex items-end justify-between px-3 ${selected ? '' : 'pb-8'}`}>
+        <div
+          className={`flex items-end justify-between px-3 ${selected ? '' : 'pb-[calc(2rem+env(safe-area-inset-bottom))]'}`}
+        >
           {/* Spacer keeps the main action centered */}
           <span className="w-11" />
           {!selected && (

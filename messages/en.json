@@ -36,6 +36,19 @@
     "male": "Men",
     "female": "Women"
   },
+  "search": {
+    "toiletLabel": "Search bidet toilets, places and addresses",
+    "toiletPlaceholder": "Search toilet or place",
+    "label": "Search places and addresses",
+    "placeholder": "Search places or addresses",
+    "submit": "Search",
+    "clear": "Clear search",
+    "loading": "Searching…",
+    "empty": "No places or addresses found.",
+    "toiletEmpty": "No toilets found.",
+    "error": "Search is unavailable. Try again.",
+    "results": "Search results"
+  },
   "map": {
     "nearest": "Nearest bidet",
     "finding": "Finding…",
@@ -115,7 +128,7 @@
     "title": "Add a bidet toilet",
     "signInTitle": "Sign in to add a toilet",
     "signInBody": "An account keeps the map trustworthy. It takes a few seconds.",
-    "locationStep": "Move the map until the pin sits on the toilet's entrance.",
+    "locationStep": "Search for a place or address, or move the pin to the exact entrance.",
     "useSpot": "Use this spot",
     "changeSpot": "Change location",
     "outsideSeoul": "That spot is outside Seoul. EveryBeday only covers Seoul for now.",

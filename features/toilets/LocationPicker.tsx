@@ -1,10 +1,11 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Map } from 'react-kakao-maps-sdk';
 import { LocateIcon } from '@/components/icons';
 import { Button, Notice } from '@/components/ui';
 import { getPosition, SEOUL_CITY_HALL, useKakao } from '@/features/map/kakao';
+import { PlaceSearch } from '@/features/map/PlaceSearch';
 import { useI18n } from '@/i18n/I18nProvider';
 import { SEOUL_BOUNDS } from './schemas';
 
@@ -55,13 +56,16 @@ export function LocationPicker({
   const [map, setMap] = useState<kakao.maps.Map | null>(null);
   const [center, setCenter] = useState(initial ?? SEOUL_CITY_HALL);
   const [working, setWorking] = useState(false);
+  const [resultsPortal, setResultsPortal] = useState<HTMLDivElement | null>(null);
+  const autoCenterRequest = useRef(0);
 
   // Start where the user is standing, unless they are coming back to adjust an earlier pick
   useEffect(() => {
     if (!map || initial) return;
     let cancelled = false;
+    const request = ++autoCenterRequest.current;
     getPosition().then((position) => {
-      if (cancelled || !position) return;
+      if (cancelled || request !== autoCenterRequest.current || !position) return;
       map.setCenter(new kakao.maps.LatLng(position.lat, position.lng));
     });
     return () => {
@@ -70,8 +74,17 @@ export function LocationPicker({
   }, [map, initial]);
 
   async function goToMyLocation() {
+    autoCenterRequest.current += 1;
     const position = await getPosition();
     if (position && map) map.panTo(new kakao.maps.LatLng(position.lat, position.lng));
+  }
+
+  function moveToSearchResult({ lat, lng }: { lat: number; lng: number }) {
+    if (!map) return;
+    autoCenterRequest.current += 1;
+    setCenter({ lat, lng });
+    map.setLevel(3);
+    map.panTo(new kakao.maps.LatLng(lat, lng));
   }
 
   async function useThisSpot() {
@@ -89,41 +102,54 @@ export function LocationPicker({
     <div className="space-y-3">
       <p className="text-[15px]">{t('add.locationStep')}</p>
 
-      <div className="border-line relative h-[52dvh] min-h-72 overflow-hidden rounded-2xl border">
-        {loading ? (
-          <div className="bg-foam h-full w-full animate-pulse" />
-        ) : (
-          <Map
-            center={initial ?? SEOUL_CITY_HALL}
-            level={initial ? 2 : 4}
-            style={{ width: '100%', height: '100%' }}
-            onCreate={setMap}
-            onIdle={(target) => {
-              const c = target.getCenter();
-              setCenter({ lat: c.getLat(), lng: c.getLng() });
-            }}
-          />
-        )}
-
-        {/* The fixed pin: its tip sits exactly on the center of the map */}
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img
-          src="/markers/pin-selected.svg"
-          alt=""
-          width={45}
-          height={55}
-          className="pointer-events-none absolute top-1/2 left-1/2 z-10 -translate-x-1/2 -translate-y-full"
+      <div className="space-y-1">
+        <PlaceSearch
+          disabled={loading || !map}
+          onSelect={moveToSearchResult}
+          className="w-full"
+          resultsPortal={resultsPortal}
+          resultsClassName="absolute inset-x-3 top-px z-20 mt-0 max-h-[calc(100%-1rem)]"
         />
 
-        <button
-          type="button"
-          onClick={goToMyLocation}
-          aria-label={t('map.locate')}
-          title={t('map.locate')}
-          className="shadow-float text-ink bg-surface absolute right-3 bottom-3 z-10 flex h-11 w-11 items-center justify-center rounded-full"
+        <div
+          ref={setResultsPortal}
+          className="border-line relative h-[52dvh] min-h-72 overflow-hidden rounded-2xl border"
         >
-          <LocateIcon />
-        </button>
+          {loading ? (
+            <div className="bg-foam h-full w-full animate-pulse" />
+          ) : (
+            <Map
+              center={initial ?? SEOUL_CITY_HALL}
+              level={initial ? 2 : 4}
+              style={{ width: '100%', height: '100%' }}
+              onCreate={setMap}
+              onIdle={(target) => {
+                const c = target.getCenter();
+                setCenter({ lat: c.getLat(), lng: c.getLng() });
+              }}
+            />
+          )}
+
+          {/* The fixed pin: its tip sits exactly on the center of the map */}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="/markers/pin-selected.svg"
+            alt=""
+            width={45}
+            height={55}
+            className="pointer-events-none absolute top-1/2 left-1/2 z-10 -translate-x-1/2 -translate-y-full"
+          />
+
+          <button
+            type="button"
+            onClick={goToMyLocation}
+            aria-label={t('map.locate')}
+            title={t('map.locate')}
+            className="shadow-float text-ink bg-surface absolute right-3 bottom-3 z-10 flex h-11 w-11 items-center justify-center rounded-full"
+          >
+            <LocateIcon />
+          </button>
+        </div>
       </div>
 
       {!allowed && <Notice tone="error">{t('add.outsideSeoul')}</Notice>}

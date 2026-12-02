@@ -1,5 +1,5 @@
 import 'server-only';
-import { and, asc, desc, eq, gt, inArray, ne, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, ne, or, sql, type SQL } from 'drizzle-orm';
 import { db } from '@/server/db/client';
 import { confirmations, reports, toilets, users } from '@/server/db/schema';
 import { ApiError, isModerator, type SessionUser } from '@/server/http';
@@ -102,6 +102,30 @@ export async function listInBbox(
     )
     .limit(RULES.maxPinsPerRequest);
   return rows.map(toPin);
+}
+
+// Search the whole catalog, including locations outside the current map viewport.
+export async function searchToilets(query: string, filters: ToiletFilters) {
+  const contains = (column: (typeof toilets)['name' | 'nameKo' | 'buildingName' | 'address']) =>
+    sql`strpos(lower(coalesce(${column}, '')), lower(${query})) > 0`;
+  const rows = await db
+    .select({ ...pinColumns, address: toilets.address })
+    .from(toilets)
+    .where(
+      and(
+        ...filterConditions(filters),
+        or(
+          contains(toilets.name),
+          contains(toilets.nameKo),
+          contains(toilets.buildingName),
+          contains(toilets.address),
+        ),
+      ),
+    )
+    .orderBy(desc(toilets.status), asc(toilets.name))
+    // The search panel displays eight rows at a time and scrolls through the rest.
+    .limit(50);
+  return rows.map(({ address, ...row }) => ({ toilet: toPin(row), address }));
 }
 
 export async function listNearest(

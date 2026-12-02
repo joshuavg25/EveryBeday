@@ -36,6 +36,19 @@
     "male": "남자",
     "female": "여자"
   },
+  "search": {
+    "toiletLabel": "비데 화장실, 장소 및 주소 검색",
+    "toiletPlaceholder": "화장실 또는 장소 검색",
+    "label": "장소 및 주소 검색",
+    "placeholder": "장소 또는 주소 검색",
+    "submit": "검색",
+    "clear": "검색어 지우기",
+    "loading": "검색 중…",
+    "empty": "장소나 주소를 찾지 못했습니다.",
+    "toiletEmpty": "등록된 화장실을 찾지 못했습니다.",
+    "error": "검색을 사용할 수 없습니다. 다시 시도해 주세요.",
+    "results": "검색 결과"
+  },
   "map": {
     "nearest": "가까운 비데 찾기",
     "finding": "찾는 중…",
@@ -115,7 +128,7 @@
     "title": "비데 화장실 추가",
     "signInTitle": "로그인하고 화장실 추가하기",
     "signInBody": "믿을 수 있는 지도를 위해 계정이 필요합니다. 몇 초면 됩니다.",
-    "locationStep": "핀이 화장실 입구에 오도록 지도를 움직여 주세요.",
+    "locationStep": "장소나 주소를 검색하거나, 핀을 정확한 입구로 옮겨 주세요.",
     "useSpot": "이 위치로 정하기",
     "changeSpot": "위치 변경",
     "outsideSeoul": "서울 밖의 위치입니다. EveryBeday는 현재 서울만 지원합니다.",
