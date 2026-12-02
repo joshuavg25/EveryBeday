@@ -39,6 +39,24 @@ export function MapScreen() {
   const toastTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   const { toilets, failed, settled } = useToilets(bbox, filters, version);
+  const latest = selected && toilets.find((toilet) => toilet.id === selected.id);
+  const current = selected && latest ? { ...selected, ...latest } : selected;
+
+  // The open toilet may be outside the loaded pins (e.g. picked with "Nearest bidet"), so also
+  // reload it on its own. This runs when a toilet is picked and again when the user comes back
+  // to this page, because Next.js re-runs effects when it shows a kept-alive page again.
+  const selectedId = selected?.id;
+  useEffect(() => {
+    if (!selectedId) return;
+    const controller = new AbortController();
+    api<{ toilet: ToiletPin }>(`/api/toilets/${selectedId}`, { signal: controller.signal })
+      .then(({ toilet }) =>
+        setSelected((prev) => (prev?.id === toilet.id ? { ...prev, ...toilet } : prev)),
+      )
+      // Keep showing what we have if it fails; a hidden toilet answers 404
+      .catch(() => {});
+    return () => controller.abort();
+  }, [selectedId]);
 
   const showToast = useCallback((text: string) => {
     setToast(text);
@@ -185,10 +203,10 @@ export function MapScreen() {
           </MarkerClusterer>
 
           {/* The picked toilet is drawn on its own so it never disappears into a cluster */}
-          {selected && (
+          {current && (
             <MapMarker
-              position={{ lat: selected.lat, lng: selected.lng }}
-              title={toiletName(selected, locale)}
+              position={{ lat: current.lat, lng: current.lng }}
+              title={toiletName(current, locale)}
               image={PIN.selected}
               zIndex={10}
             />
@@ -312,10 +330,10 @@ export function MapScreen() {
           </div>
         </div>
 
-        {selected && (
+        {current && (
           <ToiletSheet
-            key={selected.id}
-            toilet={selected}
+            key={current.id}
+            toilet={current}
             onClose={() => setSelected(null)}
             onChanged={(status) => {
               // Refresh the pins; a toilet that was just hidden also leaves the screen

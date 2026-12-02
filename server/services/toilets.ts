@@ -232,6 +232,17 @@ export async function createToilet(user: SessionUser, input: z.output<typeof cre
   return row;
 }
 
+// Whoever added a toilet can edit it, and so can moderators
+export async function canEditToilet(user: SessionUser, id: string) {
+  if (isModerator(user)) return true;
+  const [row] = await db
+    .select({ createdBy: toilets.createdBy })
+    .from(toilets)
+    .where(eq(toilets.id, id))
+    .limit(1);
+  return row?.createdBy === user.id;
+}
+
 export async function updateToilet(
   user: SessionUser,
   id: string,

@@ -83,7 +83,8 @@
     "building": "Building",
     "tip": "Tip",
     "notFoundTitle": "This toilet isn't on the map",
-    "notFoundBody": "It may have been removed after people reported the bidet was gone."
+    "notFoundBody": "It may have been removed after people reported the bidet was gone.",
+    "edit": "Edit details"
   },
   "confirm": {
     "question": "Is the bidet still here?",
@@ -147,6 +148,15 @@
     "doneActive": "It's live on the map now.",
     "viewToilet": "View it",
     "addAnother": "Add another"
+  },
+  "edit": {
+    "title": "Edit toilet",
+    "signInTitle": "Sign in to edit this toilet",
+    "notAllowedTitle": "You can't edit this toilet",
+    "notAllowedBody": "Only the person who added it and moderators can change its details. If something is wrong, report it from the toilet's page.",
+    "locationHint": "The pin can't be moved here. If it's in the wrong place, report it from the toilet's page.",
+    "save": "Save changes",
+    "saving": "Saving…"
   },
   "login": {
     "title": "Sign in to EveryBeday",

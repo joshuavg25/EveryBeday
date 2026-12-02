@@ -107,6 +107,13 @@ export const DirectionsIcon = (p: IconProps) => (
   </Icon>
 );
 
+export const PencilIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M4 20h4L19 9a2.800 2.800 0 0 0-4-4L4 16v4Z" />
+    <path d="m13.500 6.500 4 4" />
+  </Icon>
+);
+
 export const FlagIcon = (p: IconProps) => (
   <Icon {...p}>
     <path d="M5 21V4M5 4.500c4-2 6 2 10 0 1.300-.6 2.500-.8 4-.5v9c-1.500-.3-2.700-.1-4 .5-4 2-6-2-10 0" />

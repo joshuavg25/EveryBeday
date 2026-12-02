@@ -2,7 +2,7 @@ import { Suspense } from 'react';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { BackLink } from '@/components/BackLink';
-import { DirectionsIcon } from '@/components/icons';
+import { DirectionsIcon, PencilIcon } from '@/components/icons';
 import { buttonClass, PageShell } from '@/components/ui';
 import { MiniMap } from '@/features/map/MiniMap';
 import { ConfirmBidet } from '@/features/toilets/ConfirmBidet';
@@ -13,7 +13,8 @@ import { ShareButton } from '@/features/toilets/ShareButton';
 import { ToiletInfo } from '@/features/toilets/ToiletInfo';
 import { defaultLocale, hasLocale } from '@/i18n/config';
 import { getTranslate } from '@/i18n/dictionaries';
-import { getToilet } from '@/server/services/toilets';
+import { currentUser } from '@/server/http';
+import { canEditToilet, getToilet } from '@/server/services/toilets';
 
 type Props = PageProps<'/[locale]/toilets/[id]'>;
 
@@ -70,6 +71,10 @@ async function ToiletContent({ params }: Pick<Props, 'params'>) {
     );
   }
 
+  // Only the person who added it and moderators see the edit link
+  const user = await currentUser();
+  const canEdit = user ? await canEditToilet(user, toilet.id) : false;
+
   return (
     <main>
       {back}
@@ -105,7 +110,16 @@ async function ToiletContent({ params }: Pick<Props, 'params'>) {
         <ConfirmBidet toiletId={toilet.id} />
       </div>
 
-      <div className="mt-3">
+      <div className="mt-3 flex flex-wrap items-center gap-x-6">
+        {canEdit && (
+          <Link
+            href={`/${locale}/toilets/${toilet.id}/edit`}
+            className="text-ink-soft hover:text-ink inline-flex min-h-11 items-center gap-2 text-sm font-medium underline-offset-4 hover:underline"
+          >
+            <PencilIcon width={18} height={18} />
+            {t('toilet.edit')}
+          </Link>
+        )}
         <ReportProblem toiletId={toilet.id} />
       </div>
     </main>
