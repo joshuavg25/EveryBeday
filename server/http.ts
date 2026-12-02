@@ -18,6 +18,13 @@ export class ApiError extends Error {
 
 export type SessionUser = { id: string; role: Role };
 
+// The signed-in user for pages, or null when signed out or banned
+export async function currentUser(): Promise<SessionUser | null> {
+  const session = await auth();
+  if (!session?.user?.id || session.user.banned) return null;
+  return { id: session.user.id, role: session.user.role };
+}
+
 // Signed-in, not banned user, or a 401/403
 export async function requireUser(): Promise<SessionUser> {
   const session = await auth();

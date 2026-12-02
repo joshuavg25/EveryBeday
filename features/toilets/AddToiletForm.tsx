@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { useSession } from 'next-auth/react';
 import { Button, buttonClass, Notice } from '@/components/ui';
@@ -9,87 +9,13 @@ import { loginHref } from '@/features/auth/login';
 import { MiniMap } from '@/features/map/MiniMap';
 import { useI18n } from '@/i18n/I18nProvider';
 import { formatDistance, toiletName } from './format';
+import { Choice, Field, inputClass, Toggle } from './FormParts';
 import { LocationPicker, type PickedLocation } from './LocationPicker';
 import { ACCESS_TYPES, BIDET_TYPES, createToiletSchema, GENDER_TYPES } from './schemas';
 import type { AccessType, BidetType, GenderType, ToiletStatus } from './types';
 
 type Duplicate = { id: string; name: string; nameKo: string | null; distanceM: number };
 type Created = { id: string; status: ToiletStatus };
-
-const inputClass =
-  'border-line mt-1.5 block min-h-11 w-full rounded-xl border bg-surface px-3 text-[15px] font-normal';
-
-function Field({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <label className="block text-sm font-medium">
-      {label}
-      {children}
-    </label>
-  );
-}
-
-// A row of options where exactly one is picked, e.g. the bidet type
-function Choice<T extends string>({
-  legend,
-  options,
-  value,
-  onChange,
-  label,
-}: {
-  legend: string;
-  options: readonly T[];
-  value: T;
-  onChange: (value: T) => void;
-  label: (value: T) => string;
-}) {
-  return (
-    <fieldset>
-      <legend className="text-sm font-medium">{legend}</legend>
-      <div className="mt-1.5 flex flex-wrap gap-2">
-        {options.map((option) => (
-          <label
-            key={option}
-            className={`flex min-h-11 cursor-pointer items-center rounded-full border px-4 text-[15px] has-focus-visible:outline-2 has-focus-visible:outline-offset-2 ${
-              value === option
-                ? 'border-action bg-action text-on-action hover:bg-action-deep'
-                : 'border-line text-ink hover:bg-mist bg-surface'
-            }`}
-          >
-            <input
-              type="radio"
-              className="sr-only"
-              checked={value === option}
-              onChange={() => onChange(option)}
-            />
-            {label(option)}
-          </label>
-        ))}
-      </div>
-    </fieldset>
-  );
-}
-
-function Toggle({
-  checked,
-  onChange,
-  children,
-}: {
-  checked: boolean;
-  onChange: (checked: boolean) => void;
-  children: ReactNode;
-}) {
-  return (
-    <label className="flex min-h-11 cursor-pointer items-center gap-3 text-[15px]">
-      <input
-        type="checkbox"
-        checked={checked}
-        onChange={(e) => onChange(e.target.checked)}
-        className="accent-water h-5 w-5"
-      />
-      {children}
-    </label>
-  );
-}
 
 // Adding a toilet takes two steps: pick the spot on the map, then describe it
 export function AddToiletForm() {

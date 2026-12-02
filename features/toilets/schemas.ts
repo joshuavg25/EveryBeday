@@ -40,8 +40,28 @@ export const createToiletSchema = z.object({
 });
 export type CreateToiletInput = z.input<typeof createToiletSchema>;
 
+// When editing, emptying an optional field must remove the old value, so blanks become null
+// (stored as empty) instead of undefined (which means "leave unchanged"). null is accepted too,
+// because the edit form validates with this schema before sending the result to the API.
+const clearableText = (max: number) =>
+  z
+    .string()
+    .trim()
+    .max(max)
+    .nullable()
+    .optional()
+    .transform((s) => (s === '' ? null : s));
+
 export const updateToiletSchema = createToiletSchema
   .omit({ lat: true, lng: true, confirmNotDuplicate: true })
+  .extend({
+    nameKo: clearableText(100),
+    address: clearableText(200),
+    buildingName: clearableText(100),
+    floor: clearableText(10),
+    openingHours: clearableText(100),
+    note: clearableText(300),
+  })
   .partial();
 export type UpdateToiletInput = z.input<typeof updateToiletSchema>;
 
