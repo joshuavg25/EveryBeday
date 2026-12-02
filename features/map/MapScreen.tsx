@@ -283,7 +283,7 @@ export function MapScreen() {
               type="button"
               onClick={findNearest}
               disabled={finding || !map}
-              className="shadow-float pointer-events-auto flex min-h-12 items-center gap-2 rounded-full bg-[#0b8a83] pr-6 pl-5 text-base font-semibold text-white hover:bg-[#086f69] disabled:opacity-70"
+              className="shadow-float bg-action text-on-action hover:bg-action-deep pointer-events-auto flex min-h-12 items-center gap-2 rounded-full pr-6 pl-5 text-base font-semibold disabled:opacity-70"
             >
               <DropletIcon fill="currentColor" strokeWidth={0} />
               {finding ? t('map.finding') : t('map.nearest')}

@@ -6,7 +6,7 @@ const buttonBase =
   'inline-flex min-h-11 items-center justify-center gap-2 rounded-full px-5 text-[15px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50';
 
 const buttonVariants = {
-  primary: 'bg-water text-white hover:bg-water-deep',
+  primary: 'bg-action text-on-action hover:bg-action-deep',
   secondary: 'border border-line bg-surface text-ink hover:bg-mist',
   quiet: 'text-ink-soft hover:bg-mist hover:text-ink',
   danger: 'border border-danger/30 bg-surface text-danger hover:bg-danger-soft',
@@ -45,7 +45,7 @@ export function Chip({
       aria-pressed={pressed}
       onClick={onToggle}
       className={`${shadow ? 'shadow-float' : ''} min-h-9 shrink-0 rounded-full px-3.5 text-sm font-medium whitespace-nowrap transition-colors ${
-        pressed ? 'bg-[#0b8a83] text-white' : 'text-ink hover:bg-foam bg-surface'
+        pressed ? 'bg-action text-on-action' : 'text-ink hover:bg-foam bg-surface'
       }`}
     >
       {children}

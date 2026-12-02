@@ -6,6 +6,11 @@
   --color-ink-soft: #4d6468;
   --color-water: #0b8a83;
   --color-water-deep: #086f69;
+  /* Filled action buttons, the same in light and dark mode. This teal is dark enough for
+     white text (4.8:1) and still stands out on the dark-mode sheet (3.1:1). */
+  --color-action: #09807a;
+  --color-action-deep: #086f69;
+  --color-on-action: #ffffff;
   --color-foam: #e2f4f1;
   --color-mist: #f2f6f6;
   --color-surface: #ffffff;
