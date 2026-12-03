@@ -7,7 +7,7 @@ import { Button, buttonClass, Notice } from '@/components/ui';
 import { api, errorMessage } from '@/features/api/client';
 import { MiniMap } from '@/features/map/MiniMap';
 import { useI18n } from '@/i18n/I18nProvider';
-import { Choice, Field, inputClass, Toggle } from './FormParts';
+import { Choice, Field, HoursField, inputClass, Toggle } from './FormParts';
 import { ACCESS_TYPES, BIDET_TYPES, GENDER_TYPES, updateToiletSchema } from './schemas';
 import type { AccessType, BidetType, GenderType, ToiletDetail } from './types';
 
@@ -27,7 +27,8 @@ export function EditToiletForm({ toilet }: { toilet: ToiletDetail }) {
   const [access, setAccess] = useState<AccessType>(toilet.access);
   const [gender, setGender] = useState<GenderType>(toilet.gender);
   const [is24h, setIs24h] = useState(toilet.is24h);
-  const [openingHours, setOpeningHours] = useState(toilet.openingHours ?? '');
+  // null while only one of the two times is picked
+  const [openingHours, setOpeningHours] = useState<string | null>(toilet.openingHours ?? '');
   const [wheelchair, setWheelchair] = useState(toilet.wheelchair);
   const [note, setNote] = useState(toilet.note ?? '');
 
@@ -36,6 +37,10 @@ export function EditToiletForm({ toilet }: { toilet: ToiletDetail }) {
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
+    if (!is24h && openingHours === null) {
+      setError(t('add.hoursIncomplete'));
+      return;
+    }
     // Every field is sent, so emptied fields are cleared on the server
     const parsed = updateToiletSchema.safeParse({
       name,
@@ -168,15 +173,13 @@ export function EditToiletForm({ toilet }: { toilet: ToiletDetail }) {
         </Toggle>
         {!is24h && (
           <div className="mt-1 mb-2">
-            <Field label={t('add.hours')}>
-              <input
-                value={openingHours}
-                onChange={(e) => setOpeningHours(e.target.value)}
-                maxLength={100}
-                placeholder={t('add.hoursPlaceholder')}
-                className={inputClass}
-              />
-            </Field>
+            <HoursField
+              value={openingHours ?? ''}
+              onChange={(value) => {
+                setOpeningHours(value);
+                setError(null);
+              }}
+            />
           </div>
         )}
         <Toggle checked={wheelchair} onChange={setWheelchair}>
