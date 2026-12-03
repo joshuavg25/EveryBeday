@@ -6,8 +6,6 @@ import { TimeField } from './TimeWheel';
 
 // Inputs shared by the add and edit forms, so both look and behave the same
 
-// Inputs shared by the add and edit forms, so both look and behave the same
-
 export const inputClass =
   'border-line mt-1.5 block min-h-11 w-full rounded-xl border bg-surface px-3 text-[15px] font-normal';
 
