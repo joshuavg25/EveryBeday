@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, type FormEvent } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { useSession } from 'next-auth/react';
 import { Button, buttonClass, Notice } from '@/components/ui';
@@ -17,8 +17,40 @@ import type { AccessType, BidetType, GenderType, ToiletStatus } from './types';
 type Duplicate = { id: string; name: string; nameKo: string | null; distanceM: number };
 type Created = { id: string; status: ToiletStatus };
 
-// Adding a toilet takes two steps: pick the spot on the map, then describe it
 export function AddToiletForm() {
+  const [round, setRound] = useState(0);
+  const finished = useRef(false);
+  const startOver = useCallback(() => {
+    finished.current = false;
+    setRound((r) => r + 1);
+  }, []);
+
+  useLayoutEffect(
+    () => () => {
+      if (finished.current) startOver();
+    },
+    [startOver],
+  );
+
+  return (
+    <AddToiletRound
+      key={round}
+      onFinished={() => {
+        finished.current = true;
+      }}
+      onStartOver={startOver}
+    />
+  );
+}
+
+// Adding a toilet takes two steps: pick the spot on the map, then describe it
+function AddToiletRound({
+  onFinished,
+  onStartOver,
+}: {
+  onFinished: () => void;
+  onStartOver: () => void;
+}) {
   const { t, locale } = useI18n();
   const { status: sessionStatus } = useSession();
 
@@ -60,34 +92,7 @@ export function AddToiletForm() {
   }
 
   if (created) {
-    return (
-      <div className="bg-surface rounded-2xl p-6">
-        <h2 className="text-lg font-semibold">{t('add.doneTitle')}</h2>
-        <p className="text-ink-soft mt-1.5">
-          {created.status === 'active' ? t('add.doneActive') : t('add.doneUnverified')}
-        </p>
-        <div className="mt-5 flex flex-wrap gap-2">
-          <Link href={`/${locale}/toilets/${created.id}`} className={buttonClass('primary')}>
-            {t('add.viewToilet')}
-          </Link>
-          <Button
-            variant="secondary"
-            onClick={() => {
-              // Keep nothing from the previous toilet except the general area
-              setCreated(null);
-              setName('');
-              setNameKo('');
-              setFloor('');
-              setNote('');
-              setDuplicates(null);
-              setPicking(true);
-            }}
-          >
-            {t('add.addAnother')}
-          </Button>
-        </div>
-      </div>
-    );
+    return <Done created={created} onStartOver={onStartOver} />;
   }
 
   if (picking || !location) {
@@ -143,6 +148,7 @@ export function AddToiletForm() {
         body: parsed.data,
       });
       setCreated(data.toilet);
+      onFinished();
     } catch (err) {
       if (err instanceof ApiClientError && err.code === 'possible_duplicate') {
         setDuplicates(err.details as Duplicate[]);
@@ -317,5 +323,26 @@ export function AddToiletForm() {
         </Button>
       )}
     </form>
+  );
+}
+
+function Done({ created, onStartOver }: { created: Created; onStartOver: () => void }) {
+  const { t, locale } = useI18n();
+
+  return (
+    <div className="bg-surface rounded-2xl p-6">
+      <h2 className="text-lg font-semibold">{t('add.doneTitle')}</h2>
+      <p className="text-ink-soft mt-1.5">
+        {created.status === 'active' ? t('add.doneActive') : t('add.doneUnverified')}
+      </p>
+      <div className="mt-5 flex flex-wrap gap-2">
+        <Link href={`/${locale}/toilets/${created.id}`} className={buttonClass('primary')}>
+          {t('add.viewToilet')}
+        </Link>
+        <Button variant="secondary" onClick={onStartOver}>
+          {t('add.addAnother')}
+        </Button>
+      </div>
+    </div>
   );
 }
