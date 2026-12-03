@@ -9,7 +9,7 @@ import { loginHref } from '@/features/auth/login';
 import { MiniMap } from '@/features/map/MiniMap';
 import { useI18n } from '@/i18n/I18nProvider';
 import { formatDistance, toiletName } from './format';
-import { Choice, Field, inputClass, Toggle } from './FormParts';
+import { Choice, Field, HoursField, inputClass, Toggle } from './FormParts';
 import { LocationPicker, type PickedLocation } from './LocationPicker';
 import { ACCESS_TYPES, BIDET_TYPES, createToiletSchema, GENDER_TYPES } from './schemas';
 import type { AccessType, BidetType, GenderType, ToiletStatus } from './types';
@@ -66,7 +66,8 @@ function AddToiletRound({
   const [access, setAccess] = useState<AccessType>('public');
   const [gender, setGender] = useState<GenderType>('all');
   const [is24h, setIs24h] = useState(false);
-  const [openingHours, setOpeningHours] = useState('');
+  // null while only one of the two times is picked
+  const [openingHours, setOpeningHours] = useState<string | null>('');
   const [wheelchair, setWheelchair] = useState(false);
   const [note, setNote] = useState('');
 
@@ -117,6 +118,10 @@ function AddToiletRound({
 
   async function submit(confirmNotDuplicate: boolean) {
     if (!location) return;
+    if (!is24h && openingHours === null) {
+      setError(t('add.hoursIncomplete'));
+      return;
+    }
     const parsed = createToiletSchema.safeParse({
       name,
       nameKo,
@@ -129,7 +134,8 @@ function AddToiletRound({
       gender,
       bidetType,
       is24h,
-      openingHours,
+      // A 24-hour toilet has no opening hours to show
+      openingHours: is24h ? '' : openingHours,
       wheelchair,
       note,
       confirmNotDuplicate,
@@ -261,15 +267,13 @@ function AddToiletRound({
         </Toggle>
         {!is24h && (
           <div className="mt-1 mb-2">
-            <Field label={t('add.hours')}>
-              <input
-                value={openingHours}
-                onChange={(e) => setOpeningHours(e.target.value)}
-                maxLength={100}
-                placeholder={t('add.hoursPlaceholder')}
-                className={inputClass}
-              />
-            </Field>
+            <HoursField
+              value={openingHours ?? ''}
+              onChange={(value) => {
+                setOpeningHours(value);
+                setError(null);
+              }}
+            />
           </div>
         )}
         <Toggle checked={wheelchair} onChange={setWheelchair}>

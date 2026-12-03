@@ -1,4 +1,8 @@
-import type { ReactNode } from 'react';
+'use client';
+
+import { useState, type ReactNode } from 'react';
+import { useI18n } from '@/i18n/I18nProvider';
+import { TimeField } from './TimeWheel';
 
 // Inputs shared by the add and edit forms, so both look and behave the same
 
@@ -74,5 +78,75 @@ export function Toggle({
       />
       {children}
     </label>
+  );
+}
+
+// Reads the first two times out of a saved value: "09:00–18:00", "13.00-24.00" and
+// "Mo-Fr 09:00-18:00" all work. Returns null when the value has no time range.
+export function parseHours(value: string): [string, string] | null {
+  const times = value.match(/\b\d{1,2}[:.]\d{2}\b/g);
+  if (!times || times.length < 2) return null;
+  // The wheel has no 24:00, so midnight is 00:00
+  const normalize = (time: string) => {
+    const [hours, minutes] = time.split(/[:.]/);
+    return `${String(Number(hours) % 24).padStart(2, '0')}:${minutes}`;
+  };
+  return [normalize(times[0]), normalize(times[1])];
+}
+
+// Closing at midnight reads better as "24:00" than "00:00"
+export const formatHours = (opens: string, closes: string) =>
+  `${opens}–${closes === '00:00' ? '24:00' : closes}`;
+
+// Two wheel time pickers for opening hours.
+// Reports the range as text ("10:00–22:00"), "" when both are empty, or null when only one
+// is picked, so the form can ask for the other.
+export function HoursField({
+  value,
+  onChange,
+}: {
+  value: string;
+  onChange: (value: string | null) => void;
+}) {
+  const { t } = useI18n();
+  const initial = parseHours(value);
+  const [opens, setOpens] = useState(initial?.[0] ?? '');
+  const [closes, setCloses] = useState(initial?.[1] ?? '');
+  // A value saved before the pickers existed that has no time range in it
+  const legacy = value && !initial ? value : null;
+
+  function update(nextOpens: string, nextCloses: string) {
+    setOpens(nextOpens);
+    setCloses(nextCloses);
+    if (nextOpens && nextCloses) onChange(formatHours(nextOpens, nextCloses));
+    else if (!nextOpens && !nextCloses) onChange('');
+    else onChange(null);
+  }
+
+  return (
+    <fieldset>
+      <legend className="text-sm font-medium">{t('add.hours')}</legend>
+      <div className="mt-1.5 grid grid-cols-2 gap-3">
+        <TimeField
+          label={t('add.opens')}
+          value={opens}
+          fallback="09:00"
+          onChange={(time) => update(time, closes)}
+        />
+        <TimeField
+          label={t('add.closes')}
+          value={closes}
+          fallback="18:00"
+          onChange={(time) => update(opens, time)}
+        />
+      </div>
+      {legacy && (
+        <p className="text-ink-soft mt-1.5 text-sm">{t('add.hoursSaved', { hours: legacy })}</p>
+      )}
+      {/* 13:00 to 02:00 is a normal late-night place, not a mistake */}
+      {opens && closes && closes !== '00:00' && closes <= opens && (
+        <p className="text-ink-soft mt-1.5 text-sm">{t('add.closesNextDay')}</p>
+      )}
+    </fieldset>
   );
 }
