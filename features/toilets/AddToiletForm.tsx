@@ -19,15 +19,16 @@ type Created = { id: string; status: ToiletStatus };
 
 export function AddToiletForm() {
   const [round, setRound] = useState(0);
-  const finished = useRef(false);
+  // Whether this round has anything to throw away (a spot was picked)
+  const started = useRef(false);
   const startOver = useCallback(() => {
-    finished.current = false;
+    started.current = false;
     setRound((r) => r + 1);
   }, []);
 
   useLayoutEffect(
     () => () => {
-      if (finished.current) startOver();
+      if (started.current) startOver();
     },
     [startOver],
   );
@@ -35,8 +36,8 @@ export function AddToiletForm() {
   return (
     <AddToiletRound
       key={round}
-      onFinished={() => {
-        finished.current = true;
+      onStarted={() => {
+        started.current = true;
       }}
       onStartOver={startOver}
     />
@@ -45,10 +46,10 @@ export function AddToiletForm() {
 
 // Adding a toilet takes two steps: pick the spot on the map, then describe it
 function AddToiletRound({
-  onFinished,
+  onStarted,
   onStartOver,
 }: {
-  onFinished: () => void;
+  onStarted: () => void;
   onStartOver: () => void;
 }) {
   const { t, locale } = useI18n();
@@ -103,6 +104,7 @@ function AddToiletRound({
         onPick={(picked) => {
           const moved = picked.lat !== location?.lat || picked.lng !== location?.lng;
           setLocation(picked);
+          onStarted();
           // A new spot means a new address: replace what the previous spot filled in
           if (moved) {
             setAddress(picked.address ?? '');
@@ -154,7 +156,6 @@ function AddToiletRound({
         body: parsed.data,
       });
       setCreated(data.toilet);
-      onFinished();
     } catch (err) {
       if (err instanceof ApiClientError && err.code === 'possible_duplicate') {
         setDuplicates(err.details as Duplicate[]);
