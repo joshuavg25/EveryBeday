@@ -27,10 +27,25 @@ export function useKakao() {
 }
 
 // Ask the browser where the user is. Resolves to null when denied or unavailable.
-export function getPosition(): Promise<{ lat: number; lng: number } | null> {
+export async function getPosition({ onlyIfGranted = false } = {}): Promise<{
+  lat: number;
+  lng: number;
+} | null> {
+  const geolocation = navigator.geolocation;
+  if (!geolocation) return null;
+
+  if (onlyIfGranted) {
+    try {
+      const permission = await navigator.permissions?.query({ name: 'geolocation' });
+      if (permission?.state !== 'granted') return null;
+    } catch {
+      // Some browsers expose geolocation without supporting the permission status query.
+      return null;
+    }
+  }
+
   return new Promise((resolve) => {
-    if (!('geolocation' in navigator)) return resolve(null);
-    navigator.geolocation.getCurrentPosition(
+    geolocation.getCurrentPosition(
       (pos) => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
       () => resolve(null),
       { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 },

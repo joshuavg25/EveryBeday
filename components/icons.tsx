@@ -89,6 +89,12 @@ export const FilterIcon = (p: IconProps) => (
   </Icon>
 );
 
+export const SortIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M7 5v14m-4-4 4 4 4-4m2-10h8m-8 4h6m-6 4h4" />
+  </Icon>
+);
+
 export const SearchIcon = (p: IconProps) => (
   <Icon {...p}>
     <circle cx="10.5" cy="10.5" r="6.5" />

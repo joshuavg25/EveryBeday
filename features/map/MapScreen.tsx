@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import { CustomOverlayMap, Map, MapMarker, MarkerClusterer } from 'react-kakao-maps-sdk';
 import { DropletIcon, FilterIcon, LocateIcon, PlusIcon } from '@/components/icons';
@@ -23,22 +23,41 @@ import { toiletName } from '@/features/toilets/format';
 
 type LatLng = { lat: number; lng: number };
 
+// Match the map-desktop variant in app/globals.css, including on wide touch screens.
+const desktopQuery = '(min-width: 40rem) and (pointer: fine)';
+
+function subscribeToDesktopLayout(onChange: () => void) {
+  const media = window.matchMedia(desktopQuery);
+  media.addEventListener('change', onChange);
+  return () => media.removeEventListener('change', onChange);
+}
+
+const isDesktopLayout = () => window.matchMedia(desktopQuery).matches;
+const isDesktopOnServer = () => false;
+
 // The home screen: a full-screen map with filters on top, the "nearest bidet" action at the
 // bottom, and a sheet that slides up when a pin is tapped.
 export function MapScreen() {
   const { t, locale } = useI18n();
+  const isDesktop = useSyncExternalStore(
+    subscribeToDesktopLayout,
+    isDesktopLayout,
+    isDesktopOnServer,
+  );
   const [sdkLoading, sdkError] = useKakao();
   const [map, setMap] = useState<kakao.maps.Map | null>(null);
   const [bbox, setBbox] = useState<string | null>(null);
   const [filters, setFilters] = useState<MapFilters>(NO_FILTERS);
   const [version, setVersion] = useState(0);
   const [selected, setSelected] = useState<ToiletPin | null>(null);
+  const [sheetFocusVersion, setSheetFocusVersion] = useState(0);
   const [myLocation, setMyLocation] = useState<LatLng | null>(null);
   const [finding, setFinding] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [filtersCloseImmediately, setFiltersCloseImmediately] = useState(false);
   const [searchResultsOpen, setSearchResultsOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const openingLocationRequest = useRef<ReturnType<typeof getPosition>>(undefined);
   const toastTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const filterCloseAnimationFrame = useRef<number>(undefined);
 
@@ -78,10 +97,15 @@ export function MapScreen() {
     [map],
   );
 
+  const requestSheetFocus = useCallback(() => {
+    setSheetFocusVersion((version) => version + 1);
+  }, []);
+
   // Open the sheet for a toilet and slide the map so its pin stays visible above the sheet
   const select = useCallback(
     (toilet: ToiletPin, level?: number) => {
       setSelected(toilet);
+      requestSheetFocus();
       if (!map) return;
       if (level !== undefined) map.setLevel(level);
       const position = new kakao.maps.LatLng(toilet.lat, toilet.lng);
@@ -93,25 +117,32 @@ export function MapScreen() {
         projection.coordsFromContainerPoint(new kakao.maps.Point(point.x, point.y + shift)),
       );
     },
-    [map],
+    [map, requestSheetFocus],
   );
 
   // Ask for the user's position, remember it, and optionally complain when it's unavailable
   const locate = useCallback(
     async (options: { quiet?: boolean } = {}) => {
-      const position = await getPosition();
+      const position = await (openingLocationRequest.current ?? getPosition());
       if (position) setMyLocation(position);
       else if (!options.quiet) showToast(t('map.locationOff'));
       return position;
     },
     [showToast, t],
   );
+  const locateForSearch = useCallback(() => locate({ quiet: true }), [locate]);
+  const canRequestLocation =
+    map !== null &&
+    window.isSecureContext &&
+    typeof navigator.geolocation?.getCurrentPosition === 'function';
 
-  // Center on the user once, as soon as the map exists. Stays on Seoul City Hall if denied.
+  // Request location when the map first opens. The browser handles any permission prompt.
   useEffect(() => {
-    if (!map) return;
+    if (!map || !canRequestLocation) return;
     let cancelled = false;
-    getPosition().then((position) => {
+    const request = (openingLocationRequest.current ??= getPosition());
+    request.then((position) => {
+      if (openingLocationRequest.current === request) openingLocationRequest.current = undefined;
       if (cancelled || !position) return;
       setMyLocation(position);
       map.setLevel(4);
@@ -120,7 +151,7 @@ export function MapScreen() {
     return () => {
       cancelled = true;
     };
-  }, [map]);
+  }, [canRequestLocation, map]);
 
   async function showMyLocation() {
     const position = await locate();
@@ -259,36 +290,24 @@ export function MapScreen() {
           </div>
         </div>
 
-        <div className="pointer-events-none relative mx-auto flex w-full max-w-xl items-start gap-2">
+        <div className="map-desktop:flex-col map-desktop:items-stretch pointer-events-none relative mx-auto flex w-full max-w-xl items-start gap-2">
           <button
             type="button"
             aria-label={t('filters.label')}
             aria-expanded={filtersOpen}
             aria-controls="map-filters"
             onClick={toggleFilterMenu}
-            className={`shadow-float text-ink bg-surface hover:bg-foam pointer-events-auto flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors ${filtersOpen ? 'text-water' : ''}`}
+            className={`map-desktop:hidden shadow-float text-ink bg-surface hover:bg-foam pointer-events-auto flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors ${filtersOpen ? 'text-water' : ''}`}
           >
             <FilterIcon />
           </button>
-
-          <PlaceSearch
-            disabled={sdkLoading || !map}
-            toiletFilters={filterQuery(filters)}
-            onSelectToilet={(toilet) => select(toilet, 3)}
-            onResultsOpenChange={setSearchResultsOpen}
-            onResultsOpenRequest={handleSearchPanelOpenRequest}
-            resultsForcedClosed={filtersOpen}
-            className="pointer-events-auto relative z-10 min-w-0 flex-1"
-            resultsClassName="-ml-[3.25rem] w-[calc(100%+3.25rem)] max-h-[min(29rem,calc(100dvh-10rem))] sm:ml-0 sm:w-full"
-          />
 
           <div
             id="map-filters"
             role="group"
             aria-label={t('filters.label')}
-            aria-hidden={!filtersOpen}
-            inert={!filtersOpen}
-            className={`no-scrollbar pointer-events-auto absolute inset-x-0 top-[calc(2.75rem+0.5rem)] z-0 flex gap-2 overflow-x-auto transition-[translate,opacity] ${filtersCloseImmediately ? 'duration-0' : 'duration-200'} ease-in-out motion-reduce:transition-none ${filtersOpen ? 'translate-x-0 opacity-100' : 'pointer-events-none -translate-x-3 opacity-0'}`}
+            inert={!isDesktop && !filtersOpen}
+            className={`no-scrollbar map-desktop:pointer-events-auto map-desktop:visible map-desktop:static map-desktop:translate-x-0 map-desktop:flex-wrap map-desktop:justify-start map-desktop:overflow-visible map-desktop:opacity-100 map-desktop:transition-none map-desktop:[&>button]:grow absolute inset-x-0 top-[calc(2.75rem+0.5rem)] flex gap-2 overflow-x-auto transition-[translate,opacity,visibility] ${filtersCloseImmediately ? 'duration-0' : 'duration-200'} ease-in-out motion-reduce:transition-none ${filtersOpen ? 'pointer-events-auto visible translate-x-0 opacity-100' : 'pointer-events-none invisible -translate-x-3 opacity-0'}`}
           >
             <Chip shadow={false} pressed={filters.open24h} onToggle={() => toggle('open24h')}>
               {t('filters.open24h')}
@@ -317,15 +336,27 @@ export function MapScreen() {
               {t('filters.verified')}
             </Chip>
           </div>
+
+          <PlaceSearch
+            disabled={sdkLoading || !map}
+            toiletFilters={filterQuery(filters)}
+            userLocation={myLocation}
+            onRequestSortLocation={canRequestLocation ? locateForSearch : undefined}
+            onSelectToilet={(toilet) => select(toilet, 3)}
+            onEscape={current ? requestSheetFocus : undefined}
+            onResultsOpenChange={setSearchResultsOpen}
+            onResultsOpenRequest={handleSearchPanelOpenRequest}
+            resultsForcedClosed={!isDesktop && filtersOpen}
+            className="pointer-events-auto relative z-10 min-w-0 flex-1"
+          />
         </div>
 
         {(toast ?? status) && (
           <p
             role="status"
             className={`shadow-float mx-auto w-fit max-w-[calc(100%-1.5rem)] rounded-2xl bg-[#0f2a2e] px-4 py-2 text-center text-sm text-white ${
-              // Filter chips are absolutely positioned, so their row is always reserved.
-              // An open result panel stays in normal flow and instead pushes this toast down.
-              searchResultsOpen ? '' : 'translate-y-[3.6rem]'
+              // On mobile, reserve room for the filter chips when results aren't open.
+              searchResultsOpen ? '' : 'map-desktop:translate-y-0 translate-y-[3.15rem]'
             }`}
           >
             {toast ?? status}
@@ -378,6 +409,7 @@ export function MapScreen() {
           <ToiletSheet
             key={current.id}
             toilet={current}
+            focusVersion={sheetFocusVersion}
             onClose={() => setSelected(null)}
             onChanged={(status) => {
               // Refresh the pins; a toilet that was just hidden also leaves the screen

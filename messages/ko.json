@@ -47,7 +47,18 @@
     "empty": "장소나 주소를 찾지 못했습니다.",
     "toiletEmpty": "등록된 화장실을 찾지 못했습니다.",
     "error": "검색을 사용할 수 없습니다. 다시 시도해 주세요.",
-    "results": "검색 결과"
+    "results": "검색 결과",
+    "nearbyHeading": "\"{query}\" 주변 화장실",
+    "matchingHeading": "\"{query}\" 화장실 검색 결과",
+    "oneToiletFound": "화장실 1곳",
+    "toiletsFound": "화장실 {count}곳",
+    "sortByDistance": "거리순 정렬",
+    "nearestToYou": "내 위치에서 가까운 순",
+    "nearestToPlace": "검색한 장소에서 가까운 순",
+    "fromYou": "내 위치 기준",
+    "fromPlace": "검색한 장소 기준",
+    "addressUnavailable": "도로명 주소 정보 없음",
+    "keyboardHelp": "↑ ↓ 이동 · Enter 선택"
   },
   "map": {
     "nearest": "가까운 비데 찾기",
