@@ -55,6 +55,7 @@
     "sortByDistance": "거리순 정렬",
     "nearestToYou": "내 위치에서 가까운 순",
     "nearestToPlace": "검색한 장소에서 가까운 순",
+    "sortLocationUnavailable": "내 위치에서 가까운 순으로 정렬하려면 위치 접근을 허용해 주세요.",
     "fromYou": "내 위치 기준",
     "fromPlace": "검색한 장소 기준",
     "addressUnavailable": "도로명 주소 정보 없음",

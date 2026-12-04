@@ -55,6 +55,7 @@
     "sortByDistance": "Sort by distance",
     "nearestToYou": "Nearest to you",
     "nearestToPlace": "Nearest to this place",
+    "sortLocationUnavailable": "Allow location access to sort by your location.",
     "fromYou": "from you",
     "fromPlace": "from this place",
     "addressUnavailable": "Street address unavailable",

@@ -11,10 +11,11 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { PinIcon, SearchIcon, SortIcon } from '@/components/icons';
+import { PinIcon, SearchIcon } from '@/components/icons';
 import { formatDistance, toiletName } from '@/features/toilets/format';
 import type { ToiletPin } from '@/features/toilets/types';
 import { useI18n } from '@/i18n/I18nProvider';
+import { DistanceSort } from './DistanceSort';
 import {
   SEARCH_PAGE_SIZE,
   searchMapToilets,
@@ -125,6 +126,7 @@ export function PlaceSearch({
   const [resultsNeedScrollbar, setResultsNeedScrollbar] = useState(false);
   const [preferPlace, setPreferPlace] = useState(false);
   const [requestingSortLocation, setRequestingSortLocation] = useState(false);
+  const [sortLocationUnavailable, setSortLocationUnavailable] = useState(false);
 
   useEffect(() => () => searchController.current?.abort(), []);
 
@@ -168,7 +170,6 @@ export function PlaceSearch({
     setOpen(true);
   }, [onResultsOpenChange, onResultsOpenRequest]);
   const searchesToilets = Boolean(onSelectToilet);
-  const sortByPlace = Boolean(onRequestSortLocation) && preferPlace;
 
   const select = (result: SearchResult) => {
     searchController.current?.abort();
@@ -199,7 +200,7 @@ export function PlaceSearch({
             nearby,
             distanceFrom,
             canSortByPlace,
-          } = await searchMapToilets(trimmed, toiletFilters, userLocation, signal, sortByPlace);
+          } = await searchMapToilets(trimmed, toiletFilters, userLocation, signal, preferPlace);
           if (signal.aborted) return;
           setToiletSearch({ nearby, distanceFrom, canSortByPlace });
           setResults(
@@ -246,7 +247,7 @@ export function PlaceSearch({
       setResults,
       setToiletSearch,
       showResults,
-      sortByPlace,
+      preferPlace,
       toiletFilters,
       userLocation,
     ],
@@ -312,23 +313,30 @@ export function PlaceSearch({
   // Filters temporarily hide the panel but retain results so refocusing the input restores it.
   const hasPanel = open && !resultsForcedClosed;
   const joined = hasPanel && searchesToilets;
-  const summary = joined && !failed && (!loading || onRequestSortLocation) ? toiletSearch : null;
-  const sortedFromUser = summary?.distanceFrom === 'user';
-  const canToggleSort = onRequestSortLocation && (!sortedFromUser || summary.canSortByPlace);
+  const summary = joined && !failed ? toiletSearch : null;
+  const canSortByUser = Boolean(userLocation || onRequestSortLocation);
   const sortBusy = loading || requestingSortLocation;
+  const showKeyboardHelp = summary && results.length > 0;
 
-  async function toggleSort() {
-    if (!canToggleSort || sortBusy) return;
-
-    if (sortedFromUser) {
+  async function changeSort(origin: NonNullable<ToiletSearchSummary['distanceFrom']>) {
+    setSortLocationUnavailable(false);
+    if (origin === 'place') {
       setPreferPlace(true);
       return;
     }
+    if (userLocation) {
+      setPreferPlace(false);
+      return;
+    }
+    if (!onRequestSortLocation) return;
 
     setRequestingSortLocation(true);
     try {
       const position = await onRequestSortLocation();
       if (position) setPreferPlace(false);
+      else setSortLocationUnavailable(true);
+    } catch {
+      setSortLocationUnavailable(true);
     } finally {
       setRequestingSortLocation(false);
     }
@@ -384,43 +392,32 @@ export function PlaceSearch({
               })}
             </span>
           </h2>
-          <div className="text-ink-soft mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs sm:text-sm">
+          <div className="text-ink-soft relative mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs sm:text-sm">
             <p role="status">
               {results.length === 1
                 ? t('search.oneToiletFound')
                 : t('search.toiletsFound', { count: results.length })}
             </p>
-            {results.length > 0 && canToggleSort ? (
-              <button
-                type="button"
-                onClick={toggleSort}
-                aria-disabled={sortBusy}
-                title={t(sortedFromUser ? 'search.nearestToPlace' : 'search.nearestToYou')}
-                className="hover:bg-foam flex min-h-8 cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1 transition-colors aria-disabled:cursor-wait"
-              >
-                <SortIcon width={15} height={15} className="shrink-0" />
-                {t(
-                  sortedFromUser
-                    ? 'search.nearestToYou'
-                    : summary.distanceFrom === 'place'
-                      ? 'search.nearestToPlace'
-                      : 'search.sortByDistance',
-                )}
-              </button>
-            ) : summary.distanceFrom && results.length > 0 ? (
-              <span className="flex items-center gap-1.5">
-                <SortIcon width={15} height={15} className="shrink-0" />
-                {t(
-                  summary.distanceFrom === 'user' ? 'search.nearestToYou' : 'search.nearestToPlace',
-                )}
-              </span>
-            ) : null}
+            {results.length > 0 && (canSortByUser || summary.canSortByPlace) && (
+              <DistanceSort
+                origin={summary.distanceFrom}
+                canSortByUser={canSortByUser}
+                canSortByPlace={summary.canSortByPlace}
+                busy={sortBusy}
+                onSelect={changeSort}
+              />
+            )}
           </div>
+          {sortLocationUnavailable && !userLocation && (
+            <p role="status" className="text-ink-soft mt-2 text-xs sm:text-sm">
+              {t('search.sortLocationUnavailable')}
+            </p>
+          )}
         </header>
       )}
       <div
         ref={resultsPanelRef}
-        className={`clean-scrollbar min-h-0 overflow-y-auto ${resultsNeedScrollbar ? 'clean-scrollbar--overflowing' : ''} ${joined ? '' : 'p-1.5'}`}
+        className={`clean-scrollbar min-h-0 overflow-y-auto ${resultsNeedScrollbar ? 'clean-scrollbar--overflowing' : ''} ${joined ? 'rounded-b-2xl' : 'p-1.5'} ${showKeyboardHelp ? 'map-desktop:rounded-b-none' : ''}`}
       >
         {loading ? (
           <p role="status" className="text-ink-soft px-3 py-2.5 text-sm">
@@ -452,14 +449,7 @@ export function PlaceSearch({
                       : 'items-start gap-2 rounded-xl px-2.5 py-2'
                   } ${activeIndex === index ? 'bg-foam' : 'hover:bg-mist'}`}
                 >
-                  {joined ? (
-                    <span
-                      aria-hidden="true"
-                      className="bg-mist size-9 shrink-0 rounded-xl sm:size-10"
-                    />
-                  ) : (
-                    <PinIcon className="text-water mt-0.5 shrink-0" />
-                  )}
+                  {!joined && <PinIcon className="text-water mt-0.5 shrink-0" />}
                   <span className={joined ? 'min-w-0 flex-1' : 'min-w-0'}>
                     <span className="block truncate text-sm font-medium">{result.label}</span>
                     <span
@@ -492,7 +482,7 @@ export function PlaceSearch({
           </p>
         )}
       </div>
-      {summary && results.length > 0 && (
+      {showKeyboardHelp && (
         <p className="map-desktop:block border-line text-ink-soft hidden shrink-0 border-t px-3 py-2.5 text-center text-sm">
           {t('search.keyboardHelp')}
         </p>
@@ -501,11 +491,7 @@ export function PlaceSearch({
   ) : null;
 
   return (
-    <div
-      className={
-        joined ? `${className} shadow-float bg-surface overflow-hidden rounded-2xl` : className
-      }
-    >
+    <div className={joined ? `${className} shadow-float bg-surface rounded-2xl` : className}>
       <form
         role="search"
         onSubmit={submitSearch}
@@ -525,6 +511,7 @@ export function PlaceSearch({
             setQuery(event.target.value);
             setResults([]);
             setToiletSearch(null);
+            setSortLocationUnavailable(false);
             closeResults();
             setLoading(false);
             setFailed(false);

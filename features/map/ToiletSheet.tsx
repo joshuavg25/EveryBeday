@@ -44,7 +44,7 @@ export function ToiletSheet({
         event.preventDefault();
         onClose();
       }}
-      className="animate-sheet-up shadow-sheet text-ink bg-surface pointer-events-auto max-h-[72dvh] w-full overflow-y-auto rounded-t-3xl px-5 pt-4 pb-6 sm:mx-auto sm:mb-4 sm:max-w-md sm:rounded-3xl"
+      className="animate-sheet-up shadow-sheet text-ink bg-surface pointer-events-auto max-h-[calc(50dvh-0.75rem)] w-full overflow-y-auto rounded-t-3xl px-5 pt-4 pb-6 sm:mx-auto sm:mb-4 sm:max-h-[calc(50dvh-1.75rem)] sm:max-w-md sm:rounded-3xl"
     >
       <div className="flex items-start justify-between gap-3">
         <div>

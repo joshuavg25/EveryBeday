@@ -1,6 +1,13 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import Link from 'next/link';
 import { CustomOverlayMap, Map, MapMarker, MarkerClusterer } from 'react-kakao-maps-sdk';
 import { DropletIcon, FilterIcon, LocateIcon, PlusIcon } from '@/components/icons';
@@ -24,7 +31,7 @@ import { toiletName } from '@/features/toilets/format';
 type LatLng = { lat: number; lng: number };
 
 // Match the map-desktop variant in app/globals.css, including on wide touch screens.
-const desktopQuery = '(min-width: 40rem) and (pointer: fine)';
+const desktopQuery = '(min-width: 40rem) and (min-height: 27rem) and (pointer: fine)';
 
 function subscribeToDesktopLayout(onChange: () => void) {
   const media = window.matchMedia(desktopQuery);
@@ -57,6 +64,10 @@ export function MapScreen() {
   const [filtersCloseImmediately, setFiltersCloseImmediately] = useState(false);
   const [searchResultsOpen, setSearchResultsOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const searchControlsRef = useRef<HTMLDivElement>(null);
+  const sheetContainerRef = useRef<HTMLDivElement>(null);
+  const keepPinInView = useRef(false);
+  const cameraRequest = useRef(0);
   const openingLocationRequest = useRef<ReturnType<typeof getPosition>>(undefined);
   const toastTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const filterCloseAnimationFrame = useRef<number>(undefined);
@@ -91,6 +102,7 @@ export function MapScreen() {
   const moveTo = useCallback(
     (target: LatLng, level: number) => {
       if (!map) return;
+      keepPinInView.current = false;
       map.setLevel(level);
       map.panTo(new kakao.maps.LatLng(target.lat, target.lng));
     },
@@ -101,24 +113,67 @@ export function MapScreen() {
     setSheetFocusVersion((version) => version + 1);
   }, []);
 
-  // Open the sheet for a toilet and slide the map so its pin stays visible above the sheet
+  const closeSelection = useCallback(() => {
+    keepPinInView.current = false;
+    setSelected(null);
+  }, []);
+
   const select = useCallback(
     (toilet: ToiletPin, level?: number) => {
+      cameraRequest.current += 1;
+      keepPinInView.current = true;
       setSelected(toilet);
+      setFiltersOpen(false);
+      setSearchResultsOpen(false);
       requestSheetFocus();
-      if (!map) return;
-      if (level !== undefined) map.setLevel(level);
-      const position = new kakao.maps.LatLng(toilet.lat, toilet.lng);
-      const projection = map.getProjection();
-      const point = projection.containerPointFromCoords(position);
-      // Aim the pin at roughly the top quarter of the screen: the sheet covers the lower part
-      const shift = map.getNode().clientHeight * 0.27;
-      map.panTo(
-        projection.coordsFromContainerPoint(new kakao.maps.Point(point.x, point.y + shift)),
-      );
+      if (level !== undefined) map?.setLevel(level, { animate: false });
     },
     [map, requestSheetFocus],
   );
+
+  const pinLat = current?.lat;
+  const pinLng = current?.lng;
+  useLayoutEffect(() => {
+    if (!map) return;
+    const node = map.getNode();
+    const searchControls = searchControlsRef.current;
+    const sheet = sheetContainerRef.current;
+    const pin =
+      pinLat !== undefined && pinLng !== undefined ? new kakao.maps.LatLng(pinLat, pinLng) : null;
+    let { clientWidth: width, clientHeight: height } = node;
+
+    const updateLayout = () => {
+      const { clientWidth, clientHeight } = node;
+      if (clientWidth !== width || clientHeight !== height) {
+        width = clientWidth;
+        height = clientHeight;
+        map.relayout();
+      }
+      if (!keepPinInView.current || searchResultsOpen || !pin || !searchControls || !sheet) return;
+
+      const mapTop = node.getBoundingClientRect().top;
+      const top = searchControls.getBoundingClientRect().bottom - mapTop;
+      const bottom = sheet.getBoundingClientRect().top - mapTop;
+      // Center the tip in the gap. On short screens, leave room for the pin above its tip.
+      const tipY = Math.min(
+        bottom - 4,
+        Math.max((top + bottom) / 2, top + PIN.selected.options.offset.y + 4),
+      );
+      const projection = map.getProjection();
+      const point = projection.containerPointFromCoords(pin);
+      if (Math.abs(point.x - width / 2) < 1 && Math.abs(point.y - tipY) < 1) return;
+
+      const center = new kakao.maps.Point(point.x, point.y + height / 2 - tipY);
+      map.setCenter(projection.coordsFromContainerPoint(center));
+    };
+
+    updateLayout();
+    const observer = new ResizeObserver(updateLayout);
+    observer.observe(node);
+    if (searchControls) observer.observe(searchControls);
+    if (sheet) observer.observe(sheet);
+    return () => observer.disconnect();
+  }, [map, pinLat, pinLng, searchResultsOpen, sheetFocusVersion]);
 
   // Ask for the user's position, remember it, and optionally complain when it's unavailable
   const locate = useCallback(
@@ -140,11 +195,13 @@ export function MapScreen() {
   useEffect(() => {
     if (!map || !canRequestLocation) return;
     let cancelled = false;
+    const requestId = cameraRequest.current;
     const request = (openingLocationRequest.current ??= getPosition());
     request.then((position) => {
       if (openingLocationRequest.current === request) openingLocationRequest.current = undefined;
       if (cancelled || !position) return;
       setMyLocation(position);
+      if (requestId !== cameraRequest.current) return;
       map.setLevel(4);
       map.panTo(new kakao.maps.LatLng(position.lat, position.lng));
     });
@@ -154,19 +211,22 @@ export function MapScreen() {
   }, [canRequestLocation, map]);
 
   async function showMyLocation() {
+    const requestId = ++cameraRequest.current;
     const position = await locate();
-    if (position) moveTo(position, 4);
+    if (position && requestId === cameraRequest.current) moveTo(position, 4);
   }
 
   async function findNearest() {
+    const requestId = ++cameraRequest.current;
     setFinding(true);
     try {
       const position = await locate();
-      if (!position) return;
+      if (!position || requestId !== cameraRequest.current) return;
       const query = filterQuery(filters);
       const data = await api<{ toilets: ToiletPin[] }>(
         `/api/toilets/nearest?lat=${position.lat}&lng=${position.lng}&limit=1${query ? `&${query}` : ''}`,
       );
+      if (requestId !== cameraRequest.current) return;
       const nearest = data.toilets[0];
       if (!nearest) {
         showToast(t('map.nearestNone'));
@@ -174,7 +234,7 @@ export function MapScreen() {
       }
       select(nearest, 3);
     } catch (err) {
-      showToast(errorMessage(t, err));
+      if (requestId === cameraRequest.current) showToast(errorMessage(t, err));
     } finally {
       setFinding(false);
     }
@@ -244,7 +304,10 @@ export function MapScreen() {
                 .join(','),
             );
           }}
-          onClick={() => setSelected(null)}
+          onClick={closeSelection}
+          onDragStart={() => {
+            keepPinInView.current = false;
+          }}
         >
           <MarkerClusterer averageCenter minLevel={8}>
             {toilets
@@ -267,6 +330,7 @@ export function MapScreen() {
               title={toiletName(current, locale)}
               image={PIN.selected}
               zIndex={10}
+              onClick={() => select(current)}
             />
           )}
 
@@ -279,18 +343,21 @@ export function MapScreen() {
       )}
 
       {/* Top: brand, place search, account menu, filters. Empty areas let touches through. */}
-      <div className="pointer-events-none absolute inset-x-0 top-0 z-20 space-y-2.5 px-3 pt-[calc(0.75rem+env(safe-area-inset-top))]">
-        <div className="flex items-center justify-between">
-          <h1 className="shadow-float text-ink bg-surface pointer-events-auto flex h-11 items-center gap-1.5 rounded-full pr-4 pl-3 text-[17px] font-bold tracking-tight">
+      <div className="map-short:grid map-short:grid-cols-[auto_minmax(0,1fr)_auto] map-short:gap-2 map-short:space-y-0 pointer-events-none absolute inset-x-0 top-0 z-20 space-y-2.5 px-3 pt-[calc(0.75rem+env(safe-area-inset-top))]">
+        <div className="map-short:contents flex items-center justify-between">
+          <h1 className="map-short:col-start-1 map-short:row-start-1 map-short:w-11 map-short:justify-center map-short:px-0 shadow-float text-ink bg-surface pointer-events-auto flex h-11 items-center gap-1.5 rounded-full pr-4 pl-3 text-[17px] font-bold tracking-tight">
             <DropletIcon className="text-water" fill="currentColor" strokeWidth={0} />
-            {t('common.appName')}
+            <span className="map-short:sr-only">{t('common.appName')}</span>
           </h1>
-          <div className="pointer-events-auto">
+          <div className="map-short:col-start-3 map-short:row-start-1 pointer-events-auto">
             <AccountMenu />
           </div>
         </div>
 
-        <div className="map-desktop:flex-col map-desktop:items-stretch pointer-events-none relative mx-auto flex w-full max-w-xl items-start gap-2">
+        <div
+          ref={searchControlsRef}
+          className="map-desktop:flex-col map-desktop:items-stretch map-short:col-start-2 map-short:row-start-1 pointer-events-none relative mx-auto flex w-full max-w-xl items-start gap-2"
+        >
           <button
             type="button"
             aria-label={t('filters.label')}
@@ -346,7 +413,7 @@ export function MapScreen() {
             onEscape={current ? requestSheetFocus : undefined}
             onResultsOpenChange={setSearchResultsOpen}
             onResultsOpenRequest={handleSearchPanelOpenRequest}
-            resultsForcedClosed={!isDesktop && filtersOpen}
+            resultsForcedClosed={!searchResultsOpen || (!isDesktop && filtersOpen)}
             className="pointer-events-auto relative z-10 min-w-0 flex-1"
           />
         </div>
@@ -354,9 +421,11 @@ export function MapScreen() {
         {(toast ?? status) && (
           <p
             role="status"
-            className={`shadow-float mx-auto w-fit max-w-[calc(100%-1.5rem)] rounded-2xl bg-[#0f2a2e] px-4 py-2 text-center text-sm text-white ${
+            className={`map-short:col-span-full shadow-float mx-auto w-fit max-w-[calc(100%-1.5rem)] rounded-2xl bg-[#0f2a2e] px-4 py-2 text-center text-sm text-white ${
               // On mobile, reserve room for the filter chips when results aren't open.
-              searchResultsOpen ? '' : 'map-desktop:translate-y-0 translate-y-[3.15rem]'
+              searchResultsOpen
+                ? ''
+                : 'map-desktop:translate-y-0 map-short:translate-y-0 translate-y-[3.15rem]'
             }`}
           >
             {toast ?? status}
@@ -406,17 +475,19 @@ export function MapScreen() {
         </div>
 
         {current && (
-          <ToiletSheet
-            key={current.id}
-            toilet={current}
-            focusVersion={sheetFocusVersion}
-            onClose={() => setSelected(null)}
-            onChanged={(status) => {
-              // Refresh the pins; a toilet that was just hidden also leaves the screen
-              setVersion((v) => v + 1);
-              setSelected((current) => (current ? { ...current, status } : current));
-            }}
-          />
+          <div ref={sheetContainerRef} className="flow-root">
+            <ToiletSheet
+              key={current.id}
+              toilet={current}
+              focusVersion={sheetFocusVersion}
+              onClose={closeSelection}
+              onChanged={(status) => {
+                // Refresh the pins; a toilet that was just hidden also leaves the screen
+                setVersion((v) => v + 1);
+                setSelected((current) => (current ? { ...current, status } : current));
+              }}
+            />
+          </div>
         )}
       </div>
     </div>
