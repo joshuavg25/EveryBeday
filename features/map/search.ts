@@ -11,6 +11,7 @@ export const SEARCH_PAGE_SIZE = 15;
 const LOCATION_TIMEOUT_MS = 5000;
 
 export function validCoordinate(value: string) {
+  if (!value.trim()) return null;
   const coordinate = Number(value);
   return Number.isFinite(coordinate) ? coordinate : null;
 }
@@ -77,15 +78,70 @@ const stationAliases = new Map([
   ['gangnam station', '강남역'],
 ]);
 
-function isInSeoul({ lat, lng, address }: PlaceSearchResult) {
-  // The rectangle also covers parts of neighboring cities.
-  return (
-    lat >= minLat &&
-    lat <= maxLat &&
-    lng >= minLng &&
-    lng <= maxLng &&
-    /^서울(?:특별시)?\s/.test(address)
+const pickerTransitAliases = new Map([
+  ...stationAliases,
+  ['seoul station', '서울역'],
+  ['busan station', '부산역'],
+  ['incheon international airport', '인천국제공항'],
+]);
+const pickerTransitNames = new Set(pickerTransitAliases.values());
+
+export function getPickerTransitDestination(query: string) {
+  const name = normalize(query);
+  return pickerTransitAliases.get(name) ?? (pickerTransitNames.has(name) ? name : undefined);
+}
+
+async function searchPickerPlaces(
+  query: string,
+  destination: string | undefined,
+  options: kakao.maps.services.PlacesSearchOptions,
+  signal: AbortSignal,
+): Promise<ServiceResults> {
+  const places = await searchPlaces(
+    destination ?? query,
+    destination?.endsWith('역') ? { ...options, category_group_code: 'SW8' } : options,
+    signal,
   );
+  if (!destination) return places;
+
+  return {
+    ...places,
+    results: places.results.filter(({ label }) => {
+      const name = normalize(label);
+      return (
+        name === destination ||
+        name.startsWith(`${destination} `) ||
+        name.startsWith(`${destination}(`)
+      );
+    }),
+  };
+}
+
+export function searchSeoulPlaces(
+  query: string,
+  destination: string | undefined,
+  signal: AbortSignal,
+) {
+  return searchPickerPlaces(query, destination, { rect: seoulRect }, signal);
+}
+
+export function isWithinSeoulBounds({ lat, lng }: Coordinates) {
+  return lat >= minLat && lat <= maxLat && lng >= minLng && lng <= maxLng;
+}
+
+export async function hasPlaceOutsideSeoul(
+  query: string,
+  destination: string | undefined,
+  signal: AbortSignal,
+) {
+  // Only used to explain an empty Seoul search. These matches never reach the result list.
+  const { results } = await searchPickerPlaces(query, destination, {}, signal);
+  return results.length > 0 && results.every((result) => !isWithinSeoulBounds(result));
+}
+
+function isInSeoul(place: PlaceSearchResult) {
+  // The rectangle also covers parts of neighboring cities.
+  return isWithinSeoulBounds(place) && /^서울(?:특별시)?\s/.test(place.address);
 }
 
 type ToiletSearchResponse = {

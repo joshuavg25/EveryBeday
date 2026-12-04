@@ -18,8 +18,11 @@ import { useI18n } from '@/i18n/I18nProvider';
 import { DistanceSort } from './DistanceSort';
 import {
   SEARCH_PAGE_SIZE,
+  getPickerTransitDestination,
+  hasPlaceOutsideSeoul,
+  isWithinSeoulBounds,
   searchMapToilets,
-  searchPlaces,
+  searchSeoulPlaces,
   validCoordinate,
   type PlaceSearchResult,
   type ServiceResults,
@@ -121,6 +124,7 @@ export function PlaceSearch({
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [outsideSeoul, setOutsideSeoul] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
   const [focused, setFocused] = useState(false);
   const [resultsNeedScrollbar, setResultsNeedScrollbar] = useState(false);
@@ -190,6 +194,7 @@ export function PlaceSearch({
       const { signal } = controller;
       setLoading(true);
       setFailed(false);
+      setOutsideSeoul(false);
       if (!resultsDismissed.current) showResults();
       setActiveIndex(-1);
 
@@ -220,13 +225,23 @@ export function PlaceSearch({
         return;
       }
 
+      const destination = getPickerTransitDestination(trimmed);
       const [places, addresses] = await Promise.all([
-        searchPlaces(trimmed),
-        searchAddresses(trimmed),
+        searchSeoulPlaces(trimmed, destination, signal),
+        destination ? { available: false, results: [] } : searchAddresses(trimmed),
       ]);
       if (signal.aborted) return;
 
-      const nextResults = uniqueResults([...places.results, ...addresses.results]);
+      // Address search has no rect option. Reuse those matches to detect out-of-area addresses.
+      const matches = [...places.results, ...addresses.results];
+      const nextResults = uniqueResults(matches.filter(isWithinSeoulBounds));
+      const onlyOutsideSeoul =
+        nextResults.length === 0 &&
+        (matches.length > 0 ||
+          (places.available && (await hasPlaceOutsideSeoul(trimmed, destination, signal))));
+      if (signal.aborted) return;
+
+      setOutsideSeoul(onlyOutsideSeoul);
       setResults(
         nextResults.map((place) => ({
           kind: 'place',
@@ -478,7 +493,13 @@ export function PlaceSearch({
           </ul>
         ) : (
           <p role="status" className="text-ink-soft px-3 py-2.5 text-sm">
-            {t(onSelectToilet ? 'search.toiletEmpty' : 'search.empty')}
+            {t(
+              searchesToilets
+                ? 'search.toiletEmpty'
+                : outsideSeoul
+                  ? 'search.outsideSeoul'
+                  : 'search.empty',
+            )}
           </p>
         )}
       </div>
