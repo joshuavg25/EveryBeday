@@ -45,6 +45,7 @@
     "clear": "Clear search",
     "loading": "Searching…",
     "empty": "No places or addresses found.",
+    "outsideSeoul": "Only locations in Seoul are supported.",
     "toiletEmpty": "No toilets found.",
     "error": "Search is unavailable. Try again.",
     "results": "Search results",
