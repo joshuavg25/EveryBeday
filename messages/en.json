@@ -47,7 +47,19 @@
     "empty": "No places or addresses found.",
     "toiletEmpty": "No toilets found.",
     "error": "Search is unavailable. Try again.",
-    "results": "Search results"
+    "results": "Search results",
+    "nearbyHeading": "Toilets near \"{query}\"",
+    "matchingHeading": "Toilets matching \"{query}\"",
+    "oneToiletFound": "1 toilet found",
+    "toiletsFound": "{count} toilets found",
+    "sortByDistance": "Sort by distance",
+    "nearestToYou": "Nearest to you",
+    "nearestToPlace": "Nearest to this place",
+    "sortLocationUnavailable": "Allow location access to sort by your location.",
+    "fromYou": "from you",
+    "fromPlace": "from this place",
+    "addressUnavailable": "Street address unavailable",
+    "keyboardHelp": "↑ ↓ Navigate · Enter to select"
   },
   "map": {
     "nearest": "Nearest bidet",

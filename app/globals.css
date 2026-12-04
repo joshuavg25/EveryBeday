@@ -1,5 +1,17 @@
 @import 'tailwindcss';
 
+@custom-variant map-desktop {
+  @media (min-width: 40rem) and (min-height: 27rem) and (pointer: fine) {
+    @slot;
+  }
+}
+
+@custom-variant map-short {
+  @media (height < 27rem) {
+    @slot;
+  }
+}
+
 @theme {
   /* Ink: text. Water: the brand color, used for actions and verified pins. */
   --color-ink: #0f2a2e;

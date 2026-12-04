@@ -1,5 +1,6 @@
 'use client';
 
+import { useLayoutEffect, useRef } from 'react';
 import Link from 'next/link';
 import { CloseIcon, DirectionsIcon } from '@/components/icons';
 import { buttonClass } from '@/components/ui';
@@ -13,22 +14,37 @@ import { useI18n } from '@/i18n/I18nProvider';
 // Slides up from the bottom of the map when a pin is tapped
 export function ToiletSheet({
   toilet,
+  focusVersion,
   onClose,
   onChanged,
 }: {
   toilet: ToiletPin;
+  focusVersion: number;
   onClose: () => void;
   onChanged: (status: ToiletStatus) => void;
 }) {
   const { t, locale } = useI18n();
+  const sheetRef = useRef<HTMLElement>(null);
   const detailPath = `/${locale}/toilets/${toilet.id}`;
   const name = toiletName(toilet, locale);
   const otherName = secondaryName(toilet, locale);
 
+  useLayoutEffect(() => {
+    sheetRef.current?.focus({ preventScroll: true });
+  }, [focusVersion]);
+
   return (
     <section
+      ref={sheetRef}
+      tabIndex={-1}
       aria-label={name}
-      className="animate-sheet-up shadow-sheet text-ink bg-surface pointer-events-auto max-h-[72dvh] w-full overflow-y-auto rounded-t-3xl px-5 pt-4 pb-6 sm:mx-auto sm:mb-4 sm:max-w-md sm:rounded-3xl"
+      style={{ outline: 'none' }}
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape' || event.defaultPrevented || event.repeat) return;
+        event.preventDefault();
+        onClose();
+      }}
+      className="animate-sheet-up shadow-sheet text-ink bg-surface pointer-events-auto max-h-[calc(50dvh-0.75rem)] w-full overflow-y-auto rounded-t-3xl px-5 pt-4 pb-6 sm:mx-auto sm:mb-4 sm:max-h-[calc(50dvh-1.75rem)] sm:max-w-md sm:rounded-3xl"
     >
       <div className="flex items-start justify-between gap-3">
         <div>

@@ -26,15 +26,24 @@ export const RULES = {
   // A toilet is hidden when at least this many users say "no bidet" and they outnumber "yes"
   negativeVotesToHide: 3,
   maxPinsPerRequest: 500,
+  locationSearchRadiusM: 1000,
 } as const;
+
+const TOILET_SEARCH_LIMIT = 50;
 
 const lngOf = sql<number>`ST_X(${toilets.location})`;
 const latOf = sql<number>`ST_Y(${toilets.location})`;
 
 // The location column has no SRID, so build SRID-less points and cast both sides for meters
 const pointOf = (lng: number, lat: number) => sql`ST_MakePoint(${lng}::float8, ${lat}::float8)`;
+const asGeography = (point: SQL | typeof toilets.location) =>
+  sql`ST_SetSRID(${point}, 4326)::geography`;
 const metersTo = (lng: number, lat: number) =>
-  sql<number>`ST_Distance(ST_SetSRID(${toilets.location}, 4326)::geography, ST_SetSRID(${pointOf(lng, lat)}, 4326)::geography)`;
+  sql<number>`ST_Distance(${asGeography(toilets.location)}, ${asGeography(pointOf(lng, lat))})`;
+
+// Use the geometry index to narrow candidates before checking the exact distance in meters.
+const nearbyBounds = (point: SQL, radiusM: number) =>
+  sql`${toilets.location} && ST_Expand(${point}, ${(radiusM / 30) * 0.0005}::float8)`;
 
 const pinColumns = {
   id: toilets.id,
@@ -105,11 +114,16 @@ export async function listInBbox(
 }
 
 // Search the whole catalog, including locations outside the current map viewport.
-export async function searchToilets(query: string, filters: ToiletFilters) {
+export async function searchToilets(
+  query: string,
+  filters: ToiletFilters,
+  sortOrigin?: { lat: number; lng: number },
+) {
   const contains = (column: (typeof toilets)['name' | 'nameKo' | 'buildingName' | 'address']) =>
     sql`strpos(lower(coalesce(${column}, '')), lower(${query})) > 0`;
+  const distanceM = sortOrigin ? metersTo(sortOrigin.lng, sortOrigin.lat) : sql<null>`null`;
   const rows = await db
-    .select({ ...pinColumns, address: toilets.address })
+    .select({ ...pinColumns, address: toilets.address, distanceM })
     .from(toilets)
     .where(
       and(
@@ -122,10 +136,32 @@ export async function searchToilets(query: string, filters: ToiletFilters) {
         ),
       ),
     )
-    .orderBy(desc(toilets.status), asc(toilets.name))
-    // The search panel displays eight rows at a time and scrolls through the rest.
-    .limit(50);
-  return rows.map(({ address, ...row }) => ({ toilet: toPin(row), address }));
+    .orderBy(...(sortOrigin ? [asc(distanceM)] : []), desc(toilets.status), asc(toilets.name))
+    .limit(TOILET_SEARCH_LIMIT);
+  return rows.map(({ address, distanceM, ...row }) => ({ toilet: toPin(row), address, distanceM }));
+}
+
+export async function searchToiletsNear(
+  center: { lat: number; lng: number },
+  sortOrigin: { lat: number; lng: number },
+  filters: ToiletFilters,
+) {
+  const point = pointOf(center.lng, center.lat);
+  const radiusM = RULES.locationSearchRadiusM;
+  const distanceM = metersTo(sortOrigin.lng, sortOrigin.lat);
+  const rows = await db
+    .select({ ...pinColumns, address: toilets.address, distanceM })
+    .from(toilets)
+    .where(
+      and(
+        nearbyBounds(point, radiusM),
+        sql`ST_DWithin(${asGeography(toilets.location)}, ${asGeography(point)}, ${radiusM}::float8)`,
+        ...filterConditions(filters),
+      ),
+    )
+    .orderBy(asc(distanceM), asc(toilets.id))
+    .limit(TOILET_SEARCH_LIMIT);
+  return rows.map(({ address, distanceM, ...row }) => ({ toilet: toPin(row), address, distanceM }));
 }
 
 export async function listNearest(
@@ -190,8 +226,6 @@ export async function getToilet(
 }
 
 export async function findNearby(lat: number, lng: number, radiusM: number) {
-  // ~0.0005 degrees is roughly 45-55 m in Seoul: a cheap index prefilter before the exact check
-  const pad = (radiusM / 30) * 0.0005;
   const rows = await db
     .select({
       id: toilets.id,
@@ -201,10 +235,7 @@ export async function findNearby(lat: number, lng: number, radiusM: number) {
     })
     .from(toilets)
     .where(
-      and(
-        sql`${toilets.location} && ST_Expand(${pointOf(lng, lat)}, ${pad}::float8)`,
-        inArray(toilets.status, ['active', 'pending']),
-      ),
+      and(nearbyBounds(pointOf(lng, lat), radiusM), inArray(toilets.status, ['active', 'pending'])),
     );
   return rows
     .filter((r) => r.distanceM <= radiusM)

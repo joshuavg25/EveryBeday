@@ -59,12 +59,12 @@ export function LocationPicker({
   const [resultsPortal, setResultsPortal] = useState<HTMLDivElement | null>(null);
   const autoCenterRequest = useRef(0);
 
-  // Start where the user is standing, unless they are coming back to adjust an earlier pick
+  // Start at the user's position if already allowed and there is no earlier pick to adjust.
   useEffect(() => {
     if (!map || initial) return;
     let cancelled = false;
     const request = ++autoCenterRequest.current;
-    getPosition().then((position) => {
+    getPosition({ onlyIfGranted: true }).then((position) => {
       if (cancelled || request !== autoCenterRequest.current || !position) return;
       map.setCenter(new kakao.maps.LatLng(position.lat, position.lng));
     });
