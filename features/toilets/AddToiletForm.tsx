@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useLayoutEffect, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { useSession } from 'next-auth/react';
 import { Button, buttonClass, Notice } from '@/components/ui';
@@ -19,39 +19,15 @@ type Created = { id: string; status: ToiletStatus };
 
 export function AddToiletForm() {
   const [round, setRound] = useState(0);
-  // Whether this round has anything to throw away (a spot was picked)
-  const started = useRef(false);
-  const startOver = useCallback(() => {
-    started.current = false;
-    setRound((r) => r + 1);
-  }, []);
+  const startOver = useCallback(() => setRound((r) => r + 1), []);
 
-  useLayoutEffect(
-    () => () => {
-      if (started.current) startOver();
-    },
-    [startOver],
-  );
+  useLayoutEffect(() => () => startOver(), [startOver]);
 
-  return (
-    <AddToiletRound
-      key={round}
-      onStarted={() => {
-        started.current = true;
-      }}
-      onStartOver={startOver}
-    />
-  );
+  return <AddToiletRound key={round} onStartOver={startOver} />;
 }
 
 // Adding a toilet takes two steps: pick the spot on the map, then describe it
-function AddToiletRound({
-  onStarted,
-  onStartOver,
-}: {
-  onStarted: () => void;
-  onStartOver: () => void;
-}) {
+function AddToiletRound({ onStartOver }: { onStartOver: () => void }) {
   const { t, locale } = useI18n();
   const { status: sessionStatus } = useSession();
 
@@ -104,7 +80,6 @@ function AddToiletRound({
         onPick={(picked) => {
           const moved = picked.lat !== location?.lat || picked.lng !== location?.lng;
           setLocation(picked);
-          onStarted();
           // A new spot means a new address: replace what the previous spot filled in
           if (moved) {
             setAddress(picked.address ?? '');
