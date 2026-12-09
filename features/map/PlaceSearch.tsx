@@ -407,8 +407,8 @@ export function PlaceSearch({
               })}
             </span>
           </h2>
-          <div className="text-ink-soft relative mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs sm:text-sm">
-            <p role="status">
+          <div className="text-ink-soft relative mt-3 flex items-center gap-2 text-xs sm:text-sm">
+            <p role="status" className="flex-1">
               {results.length === 1
                 ? t('search.oneToiletFound')
                 : t('search.toiletsFound', { count: results.length })}
@@ -556,7 +556,7 @@ export function PlaceSearch({
           autoComplete="off"
           maxLength={onSelectToilet ? 100 : undefined}
           disabled={disabled}
-          className="place-search-input placeholder:text-ink-soft min-w-0 flex-1 appearance-none border-0 bg-transparent px-2 text-[15px] outline-none disabled:cursor-not-allowed"
+          className="place-search-input placeholder:text-ink-soft min-w-0 flex-1 appearance-none border-0 bg-transparent px-2 text-[15px] outline-none disabled:cursor-not-allowed any-pointer-coarse:text-base"
         />
         <kbd
           aria-hidden="true"

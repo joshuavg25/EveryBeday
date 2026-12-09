@@ -108,7 +108,7 @@ export function ReportProblem({ toiletId }: { toiletId: string }) {
               maxLength={300}
               rows={3}
               placeholder={t('report.notePlaceholder')}
-              className="border-line mt-1.5 block w-full rounded-xl border px-3 py-2 text-[15px] font-normal"
+              className="border-line mt-1.5 block w-full rounded-xl border px-3 py-2 text-[15px] font-normal any-pointer-coarse:text-base"
             />
           </label>
 

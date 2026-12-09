@@ -285,11 +285,12 @@ export function MapScreen() {
       : null;
 
   return (
-    <div className="relative h-dvh w-full overflow-hidden">
+    <div className="map-screen relative h-dvh w-full overflow-hidden">
       {sdkLoading ? (
         <div className="bg-foam h-full w-full animate-pulse" />
       ) : (
         <Map
+          className="any-pointer-coarse:touch-none"
           center={SEOUL_CITY_HALL}
           level={7}
           style={{ width: '100%', height: '100%' }}
