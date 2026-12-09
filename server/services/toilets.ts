@@ -26,7 +26,7 @@ export const RULES = {
   // A toilet is hidden when at least this many users say "no bidet" and they outnumber "yes"
   negativeVotesToHide: 3,
   maxPinsPerRequest: 500,
-  locationSearchRadiusM: 1000,
+  locationSearchRadiusM: 2000,
 } as const;
 
 const TOILET_SEARCH_LIMIT = 50;
@@ -159,8 +159,7 @@ export async function searchToiletsNear(
         ...filterConditions(filters),
       ),
     )
-    .orderBy(asc(distanceM), asc(toilets.id))
-    .limit(TOILET_SEARCH_LIMIT);
+    .orderBy(asc(distanceM), asc(toilets.id));
   return rows.map(({ address, distanceM, ...row }) => ({ toilet: toPin(row), address, distanceM }));
 }
 

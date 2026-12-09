@@ -3,9 +3,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { CheckIcon, ChevronDownIcon, LocateIcon, PinIcon, SortIcon } from '@/components/icons';
 import { useI18n } from '@/i18n/I18nProvider';
-import type { ToiletSearchSummary } from './search';
-
-type DistanceOrigin = NonNullable<ToiletSearchSummary['distanceFrom']>;
+import type { DistanceOrigin } from './search';
 
 const options = [
   { origin: 'user', label: 'search.nearestToYou', Icon: LocateIcon },
@@ -16,14 +14,10 @@ const options = [
 export function DistanceSort({
   origin,
   canSortByUser,
-  canSortByPlace,
-  busy,
   onSelect,
 }: {
-  origin: ToiletSearchSummary['distanceFrom'];
+  origin: DistanceOrigin;
   canSortByUser: boolean;
-  canSortByPlace: boolean;
-  busy: boolean;
   onSelect: (origin: DistanceOrigin) => void;
 }) {
   const { t } = useI18n();
@@ -55,14 +49,14 @@ export function DistanceSort({
   }, [open]);
 
   function openMenu(index: number) {
-    if (busy) return;
     initialItem.current = index;
     setOpen(true);
   }
 
-  function closeMenu() {
+  function closeMenu(restoreFocus = true) {
     setOpen(false);
-    triggerRef.current?.focus({ preventScroll: true });
+    if (restoreFocus) triggerRef.current?.focus({ preventScroll: true });
+    else triggerRef.current?.blur();
   }
 
   function handleMenuKeyDown(event: KeyboardEvent<HTMLDivElement>) {
@@ -113,9 +107,12 @@ export function DistanceSort({
         aria-haspopup="menu"
         aria-controls={open ? menuId : undefined}
         aria-expanded={open}
-        aria-disabled={busy}
-        onClick={() => {
-          if (open) closeMenu();
+        onPointerDown={(event) => {
+          // A tap on the trigger can blur the focused menu item before click.
+          if (open && event.button === 0) event.preventDefault();
+        }}
+        onClick={(event) => {
+          if (open) closeMenu(event.detail === 0);
           else openMenu(origin === 'place' ? 1 : 0);
         }}
         onKeyDown={(event) => {
@@ -148,7 +145,7 @@ export function DistanceSort({
             {t('search.sortByDistance')}
           </p>
           {options.map(({ origin: option, label, Icon }) => {
-            const available = option === 'user' ? canSortByUser : canSortByPlace;
+            const available = option === 'place' || canSortByUser;
             const checked = option === origin;
             return (
               <button
@@ -157,9 +154,9 @@ export function DistanceSort({
                 role="menuitemradio"
                 tabIndex={-1}
                 aria-checked={checked}
-                aria-disabled={busy || !available}
+                aria-disabled={!available}
                 onClick={() => {
-                  if (busy || !available) return;
+                  if (!available) return;
                   closeMenu();
                   onSelect(option);
                 }}

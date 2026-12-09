@@ -11,27 +11,38 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { PinIcon, SearchIcon } from '@/components/icons';
+import { ChevronDownIcon, CloseIcon, PinIcon, SearchIcon } from '@/components/icons';
 import { formatDistance, toiletName } from '@/features/toilets/format';
 import type { ToiletPin } from '@/features/toilets/types';
 import { useI18n } from '@/i18n/I18nProvider';
 import { DistanceSort } from './DistanceSort';
 import {
   SEARCH_PAGE_SIZE,
+  SEARCH_DEBOUNCE_MS,
   getPickerTransitDestination,
   hasPlaceOutsideSeoul,
   isWithinSeoulBounds,
-  searchMapToilets,
   searchSeoulPlaces,
   validCoordinate,
   type PlaceSearchResult,
   type ServiceResults,
-  type ToiletSearchSummary,
 } from './search';
+import type { useMapSearch } from './useMapSearch';
 
 type SearchResult =
-  | { kind: 'place'; place: PlaceSearchResult; label: string; address: string }
+  | {
+      kind: 'place';
+      place: PlaceSearchResult;
+      label: string;
+      address: string;
+      distanceM?: number | null;
+    }
   | { kind: 'toilet'; toilet: ToiletPin; label: string; address: string; distanceM: number | null };
+
+const resultId = (result: SearchResult) =>
+  result.kind === 'toilet' ? `toilet-${result.toilet.id}` : result.place.id;
+
+const mapActionSize = 'h-11 w-7 any-pointer-coarse:w-11';
 
 function searchAddresses(query: string): Promise<ServiceResults> {
   return new Promise((resolve) => {
@@ -79,13 +90,11 @@ function uniqueResults(results: PlaceSearchResult[]) {
   });
 }
 
-// The main map shows catalog toilets. The location picker shows places and addresses.
+// The main map controls its search session so list and marker selections share the same state.
 export function PlaceSearch({
   onSelect,
   onSelectToilet,
-  toiletFilters = '',
-  userLocation = null,
-  onRequestSortLocation,
+  mapSearch,
   disabled = false,
   className = '',
   resultsClassName = '',
@@ -97,9 +106,7 @@ export function PlaceSearch({
 }: {
   onSelect?: (result: PlaceSearchResult) => void;
   onSelectToilet?: (toilet: ToiletPin) => void;
-  toiletFilters?: string;
-  userLocation?: { lat: number; lng: number } | null;
-  onRequestSortLocation?: () => Promise<{ lat: number; lng: number } | null>;
+  mapSearch?: ReturnType<typeof useMapSearch>;
   disabled?: boolean;
   className?: string;
   resultsClassName?: string;
@@ -118,19 +125,37 @@ export function PlaceSearch({
   const inputRef = useRef<HTMLInputElement>(null);
   const resultsPanelRef = useRef<HTMLDivElement>(null);
   const scrollActiveResult = useRef(false);
-  const [query, setQuery] = useState('');
-  const [results, setResults] = useState<SearchResult[]>([]);
-  const [toiletSearch, setToiletSearch] = useState<ToiletSearchSummary | null>(null);
+  const [pickerQuery, setQuery] = useState('');
+  const [pickerResults, setResults] = useState<SearchResult[]>([]);
   const [open, setOpen] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [pickerLoading, setLoading] = useState(false);
+  const [pickerFailed, setFailed] = useState(false);
   const [outsideSeoul, setOutsideSeoul] = useState(false);
-  const [activeIndex, setActiveIndex] = useState(-1);
+  const [activeId, setActiveId] = useState<string | null>(null);
   const [focused, setFocused] = useState(false);
   const [resultsNeedScrollbar, setResultsNeedScrollbar] = useState(false);
-  const [preferPlace, setPreferPlace] = useState(false);
-  const [requestingSortLocation, setRequestingSortLocation] = useState(false);
-  const [sortLocationUnavailable, setSortLocationUnavailable] = useState(false);
+  const query = mapSearch?.query ?? pickerQuery;
+  const loading = mapSearch?.loading ?? pickerLoading;
+  const failed = mapSearch?.failed ?? pickerFailed;
+  const place = mapSearch?.place;
+  const results: SearchResult[] = mapSearch
+    ? place
+      ? mapSearch.toilets.map(({ toilet, address, distanceM }) => ({
+          kind: 'toilet',
+          toilet,
+          label: toiletName(toilet, locale),
+          address: address || toilet.buildingName || '',
+          distanceM,
+        }))
+      : mapSearch.places.map(({ place, distanceM }) => ({
+          kind: 'place',
+          place,
+          label: place.label,
+          address: place.address,
+          distanceM,
+        }))
+    : pickerResults;
+  const activeIndex = results.findIndex((result) => resultId(result) === activeId);
 
   useEffect(() => () => searchController.current?.abort(), []);
 
@@ -165,6 +190,7 @@ export function PlaceSearch({
   const closeResults = useCallback(() => {
     onResultsOpenChange?.(false);
     setOpen(false);
+    setActiveId(null);
   }, [onResultsOpenChange]);
   const showResults = useCallback(() => {
     // Update related UI in the same React batch as the panel, preventing a one-frame
@@ -173,17 +199,26 @@ export function PlaceSearch({
     onResultsOpenChange?.(true);
     setOpen(true);
   }, [onResultsOpenChange, onResultsOpenRequest]);
-  const searchesToilets = Boolean(onSelectToilet);
-
   const select = (result: SearchResult) => {
+    if (mapSearch) {
+      if (result.kind === 'place') {
+        setActiveId(null);
+        mapSearch.selectPlace(result.place);
+      } else {
+        inputRef.current?.blur();
+        closeResults();
+        onSelectToilet?.(result.toilet);
+      }
+      return;
+    }
+
+    if (result.kind !== 'place') return;
     searchController.current?.abort();
     resultSelected.current = true;
-    setQuery(result.kind === 'toilet' ? '' : result.label);
+    setQuery(result.label);
     closeResults();
     setResults([]);
-    setActiveIndex(-1);
-    if (result.kind === 'toilet') onSelectToilet?.(result.toilet);
-    else onSelect?.(result.place);
+    onSelect?.(result.place);
   };
 
   const search = useCallback(
@@ -196,34 +231,7 @@ export function PlaceSearch({
       setFailed(false);
       setOutsideSeoul(false);
       if (!resultsDismissed.current) showResults();
-      setActiveIndex(-1);
-
-      if (searchesToilets) {
-        try {
-          const {
-            results: toilets,
-            nearby,
-            distanceFrom,
-            canSortByPlace,
-          } = await searchMapToilets(trimmed, toiletFilters, userLocation, signal, preferPlace);
-          if (signal.aborted) return;
-          setToiletSearch({ nearby, distanceFrom, canSortByPlace });
-          setResults(
-            toilets.map(({ toilet, address, distanceM }) => ({
-              kind: 'toilet',
-              toilet,
-              label: toiletName(toilet, locale),
-              address: address || toilet.buildingName || '',
-              distanceM: distanceM ?? null,
-            })),
-          );
-        } catch {
-          if (!signal.aborted) setFailed(true);
-        } finally {
-          if (!signal.aborted) setLoading(false);
-        }
-        return;
-      }
+      setActiveId(null);
 
       const destination = getPickerTransitDestination(trimmed);
       const [places, addresses] = await Promise.all([
@@ -253,39 +261,36 @@ export function PlaceSearch({
       setFailed(!places.available && !addresses.available);
       setLoading(false);
     },
-    [
-      locale,
-      searchesToilets,
-      setActiveIndex,
-      setFailed,
-      setLoading,
-      setResults,
-      setToiletSearch,
-      showResults,
-      preferPlace,
-      toiletFilters,
-      userLocation,
-    ],
+    [showResults],
   );
 
   // Match the behavior of map apps: wait briefly for typing to pause, then search.
   useEffect(() => {
     clearTimeout(debounceTimer.current);
-    const trimmed = query.trim();
+    const trimmed = pickerQuery.trim();
     if (!trimmed || disabled || resultSelected.current) return;
 
     debounceTimer.current = setTimeout(() => {
       debounceTimer.current = undefined;
       void search(trimmed);
-    }, 300);
+    }, SEARCH_DEBOUNCE_MS);
     return () => {
       clearTimeout(debounceTimer.current);
       searchController.current?.abort();
     };
-  }, [disabled, query, search]);
+  }, [disabled, pickerQuery, search]);
 
   function submitSearch(event: FormEvent) {
     event.preventDefault();
+    if (mapSearch) {
+      if (mapSearch.stage === 'nearby' || (!failed && results.length)) {
+        showResults();
+      } else if (query.trim() && !disabled) {
+        mapSearch.search(query, true);
+        showResults();
+      }
+      return;
+    }
     clearTimeout(debounceTimer.current);
     const trimmed = query.trim();
     if (trimmed && !disabled) {
@@ -301,7 +306,7 @@ export function PlaceSearch({
       // Keep a pending search from reopening the panel after the user dismisses it.
       resultsDismissed.current = true;
       closeResults();
-      setActiveIndex(-1);
+      if (mapSearch && hasPanel) mapSearch.search('');
       event.currentTarget.blur();
       onEscape?.();
       return;
@@ -312,50 +317,27 @@ export function PlaceSearch({
     if (event.key === 'ArrowDown') {
       event.preventDefault();
       showResults();
-      scrollActiveResult.current = searchesToilets;
-      setActiveIndex((index) => (index + 1) % results.length);
+      scrollActiveResult.current = Boolean(mapSearch);
+      setActiveId(resultId(results[(activeIndex + 1) % results.length]));
     } else if (event.key === 'ArrowUp') {
       event.preventDefault();
       showResults();
-      scrollActiveResult.current = searchesToilets;
-      setActiveIndex((index) => (index <= 0 ? results.length - 1 : index - 1));
-    } else if (event.key === 'Enter' && activeIndex >= 0) {
+      scrollActiveResult.current = Boolean(mapSearch);
+      setActiveId(resultId(results[activeIndex <= 0 ? results.length - 1 : activeIndex - 1]));
+    } else if (event.key === 'Enter' && activeIndex >= 0 && hasPanel && results[activeIndex]) {
       event.preventDefault();
       select(results[activeIndex]);
     }
   }
 
   // Filters temporarily hide the panel but retain results so refocusing the input restores it.
-  const hasPanel = open && !resultsForcedClosed;
-  const joined = hasPanel && searchesToilets;
-  const summary = joined && !failed ? toiletSearch : null;
-  const canSortByUser = Boolean(userLocation || onRequestSortLocation);
-  const sortBusy = loading || requestingSortLocation;
-  const showKeyboardHelp = summary && results.length > 0;
+  const hasPanel = (mapSearch ? mapSearch.stage !== 'idle' : open) && !resultsForcedClosed;
+  const joined = hasPanel && Boolean(mapSearch);
+  const showKeyboardHelp = joined && results.length > 0;
 
-  async function changeSort(origin: NonNullable<ToiletSearchSummary['distanceFrom']>) {
-    setSortLocationUnavailable(false);
-    if (origin === 'place') {
-      setPreferPlace(true);
-      return;
-    }
-    if (userLocation) {
-      setPreferPlace(false);
-      return;
-    }
-    if (!onRequestSortLocation) return;
-
-    setRequestingSortLocation(true);
-    try {
-      const position = await onRequestSortLocation();
-      if (position) setPreferPlace(false);
-      else setSortLocationUnavailable(true);
-    } catch {
-      setSortLocationUnavailable(true);
-    } finally {
-      setRequestingSortLocation(false);
-    }
-  }
+  useLayoutEffect(() => {
+    if (place && window.matchMedia('(any-pointer: coarse)').matches) inputRef.current?.blur();
+  }, [place]);
 
   // Reconcile the parent with the rendered panel after external filter changes.
   useEffect(() => {
@@ -390,45 +372,58 @@ export function PlaceSearch({
   const resultPanelClass =
     resultsClassName ||
     (joined
-      ? 'map-desktop:max-h-[min(29rem,calc(100dvh-13rem))] max-h-[min(29rem,calc(100dvh-10rem))]'
+      ? 'max-h-[min(29rem,max(6.5rem,calc((var(--map-visible-height,100dvh)-8rem)*0.52)))]'
       : 'max-h-[min(29rem,calc(100dvh-10rem))]');
   const resultsPanel = hasPanel ? (
     <div
       className={`pointer-events-auto flex flex-col ${joined ? '' : 'shadow-float bg-surface mt-2 overflow-hidden rounded-2xl'} ${resultPanelClass}`}
     >
       {joined && <div aria-hidden="true" className="bg-line mx-3 h-px shrink-0 rounded-full" />}
-      {summary && (
-        <header className="shrink-0 px-3 pt-4 pb-3">
-          <h2 className="text-ink flex items-start gap-1.5 text-sm font-semibold">
-            <PinIcon width={16} height={16} className="text-ink-soft mt-0.5 shrink-0" />
-            <span className="truncate">
-              {t(summary.nearby ? 'search.nearbyHeading' : 'search.matchingHeading', {
-                query: query.trim(),
-              })}
+      {mapSearch && place && (
+        <header className="map-short:py-1 shrink-0 px-3 pt-2 pb-3">
+          <h2 className="text-ink flex items-center gap-1.5 text-sm font-semibold">
+            <button
+              type="button"
+              aria-label={t('search.backToPlaces')}
+              title={t('search.backToPlaces')}
+              onClick={() => {
+                mapSearch.back();
+                setActiveId(null);
+                if (!window.matchMedia('(any-pointer: coarse)').matches) {
+                  inputRef.current?.focus({ preventScroll: true });
+                }
+              }}
+              className="text-water hover:bg-mist -ms-1 flex size-11 shrink-0 items-center justify-center rounded-full"
+            >
+              <ChevronDownIcon width={18} height={18} className="rotate-90" />
+            </button>
+            <span className="line-clamp-2 wrap-anywhere" title={place.label}>
+              {t('search.nearbyHeading', { query: place.label })}
             </span>
           </h2>
-          <div className="text-ink-soft relative mt-3 flex items-center gap-2 text-xs sm:text-sm">
-            <p role="status" className="flex-1">
-              {results.length === 1
-                ? t('search.oneToiletFound')
-                : t('search.toiletsFound', { count: results.length })}
-            </p>
-            {results.length > 0 && (canSortByUser || summary.canSortByPlace) && (
+          {!loading && !failed && results.length > 0 && (
+            <div className="text-ink-soft relative flex items-center gap-2 text-xs sm:text-sm">
+              <p role="status" className="flex-1">
+                {results.length === 1
+                  ? t('search.oneToiletFound')
+                  : t('search.toiletsFound', { count: results.length })}
+              </p>
               <DistanceSort
-                origin={summary.distanceFrom}
-                canSortByUser={canSortByUser}
-                canSortByPlace={summary.canSortByPlace}
-                busy={sortBusy}
-                onSelect={changeSort}
+                origin={mapSearch.origin}
+                canSortByUser={mapSearch.canSortByUser}
+                onSelect={(origin) => {
+                  setActiveId(null);
+                  mapSearch.setSort(origin);
+                }}
               />
-            )}
-          </div>
-          {sortLocationUnavailable && !userLocation && (
-            <p role="status" className="text-ink-soft mt-2 text-xs sm:text-sm">
-              {t('search.sortLocationUnavailable')}
-            </p>
+            </div>
           )}
         </header>
+      )}
+      {joined && !place && (
+        <h2 className="text-ink-soft shrink-0 px-3 pt-2 pb-1 text-sm font-semibold">
+          {t('search.placesHeading')}
+        </h2>
       )}
       <div
         ref={resultsPanelRef}
@@ -450,14 +445,14 @@ export function PlaceSearch({
             className={joined ? 'divide-line divide-y' : undefined}
           >
             {results.map((result, index) => (
-              <li key={result.kind === 'toilet' ? `toilet-${result.toilet.id}` : result.place.id}>
+              <li key={resultId(result)}>
                 <button
                   id={`${listId}-${index}`}
                   type="button"
                   role="option"
                   aria-selected={activeIndex === index}
                   onClick={() => select(result)}
-                  onMouseMove={() => setActiveIndex(index)}
+                  onMouseMove={() => setActiveId(resultId(result))}
                   className={`flex w-full text-left transition-colors ${
                     joined
                       ? 'items-center gap-2.5 px-3 py-3'
@@ -466,27 +461,31 @@ export function PlaceSearch({
                 >
                   {!joined && <PinIcon className="text-water mt-0.5 shrink-0" />}
                   <span className={joined ? 'min-w-0 flex-1' : 'min-w-0'}>
-                    <span className="block truncate text-sm font-medium">{result.label}</span>
                     <span
-                      className={`text-ink-soft block truncate text-xs ${joined ? 'mt-1 sm:text-sm' : ''}`}
+                      className={`block text-sm font-medium ${joined ? 'wrap-anywhere' : 'truncate'}`}
+                    >
+                      {result.label}
+                    </span>
+                    <span
+                      className={`text-ink-soft block text-xs ${joined ? 'mt-1 wrap-anywhere sm:text-sm' : 'truncate'}`}
                     >
                       {joined && !result.address ? t('search.addressUnavailable') : result.address}
                     </span>
                   </span>
-                  {result.kind === 'toilet' &&
-                    result.distanceM !== null &&
-                    summary?.distanceFrom && (
-                      <span className="shrink-0 text-right">
-                        <span className="block text-sm font-medium tabular-nums">
-                          {formatDistance(result.distanceM, locale)}
-                        </span>
-                        <span className="text-ink-soft mt-1 block text-xs sm:text-sm">
-                          {t(
-                            summary.distanceFrom === 'user' ? 'search.fromYou' : 'search.fromPlace',
-                          )}
-                        </span>
+                  {mapSearch && result.distanceM != null && (
+                    <span className="shrink-0 text-right">
+                      <span className="block text-sm font-medium tabular-nums">
+                        {formatDistance(result.distanceM, locale)}
                       </span>
-                    )}
+                      <span className="text-ink-soft mt-1 block text-xs sm:text-sm">
+                        {t(
+                          result.kind === 'place' || mapSearch.origin === 'user'
+                            ? 'search.fromYou'
+                            : 'search.fromPlace',
+                        )}
+                      </span>
+                    </span>
+                  )}
                 </button>
               </li>
             ))}
@@ -494,17 +493,19 @@ export function PlaceSearch({
         ) : (
           <p role="status" className="text-ink-soft px-3 py-2.5 text-sm">
             {t(
-              searchesToilets
+              place
                 ? 'search.toiletEmpty'
-                : outsideSeoul
-                  ? 'search.outsideSeoul'
-                  : 'search.empty',
+                : mapSearch
+                  ? 'search.placesEmpty'
+                  : outsideSeoul
+                    ? 'search.outsideSeoul'
+                    : 'search.empty',
             )}
           </p>
         )}
       </div>
       {showKeyboardHelp && (
-        <p className="map-desktop:block border-line text-ink-soft hidden shrink-0 border-t px-3 py-2.5 text-center text-sm">
+        <p className="map-desktop:block border-line text-ink-soft hidden shrink-0 border-t px-3 py-2 text-center text-sm">
           {t('search.keyboardHelp')}
         </p>
       )}
@@ -516,9 +517,11 @@ export function PlaceSearch({
       <form
         role="search"
         onSubmit={submitSearch}
-        className={`map-desktop:h-12 pointer-events-auto flex h-11 items-center ps-3 pe-2 ${
-          joined ? '' : 'shadow-float bg-surface rounded-2xl'
-        } ${focused && !hasPanel ? 'outline-water outline-2 -outline-offset-2' : ''}`}
+        className={`map-desktop:h-12 pointer-events-auto flex h-11 items-center ps-3 ${
+          mapSearch ? 'pe-1.5' : 'pe-2'
+        } ${joined ? '' : 'shadow-float bg-surface rounded-2xl'} ${
+          focused && !hasPanel ? 'outline-water outline-2 -outline-offset-2' : ''
+        }`}
       >
         <input
           ref={inputRef}
@@ -526,50 +529,70 @@ export function PlaceSearch({
           role="combobox"
           value={query}
           onChange={(event) => {
+            if (mapSearch) {
+              const value = event.target.value;
+              setActiveId(null);
+              mapSearch.search(value);
+              if (value.trim()) showResults();
+              else closeResults();
+              return;
+            }
             searchController.current?.abort();
             resultSelected.current = false;
             resultsDismissed.current = false;
             setQuery(event.target.value);
             setResults([]);
-            setToiletSearch(null);
-            setSortLocationUnavailable(false);
             closeResults();
             setLoading(false);
             setFailed(false);
-            setActiveIndex(-1);
+            setActiveId(null);
           }}
           onFocus={() => {
             resultsDismissed.current = false;
             setFocused(true);
-            if (loading || results.length > 0) showResults();
+            if (mapSearch ? mapSearch.stage !== 'idle' : loading || results.length > 0)
+              showResults();
           }}
           onBlur={() => setFocused(false)}
           onKeyDown={handleKeyDown}
-          placeholder={
-            focused ? '' : t(onSelectToilet ? 'search.toiletPlaceholder' : 'search.placeholder')
-          }
-          aria-label={t(onSelectToilet ? 'search.toiletLabel' : 'search.label')}
+          placeholder={focused ? '' : t(mapSearch ? 'search.placeLabel' : 'search.placeholder')}
+          aria-label={t(mapSearch ? 'search.placeLabel' : 'search.label')}
           aria-autocomplete="list"
-          aria-controls={hasPanel ? listId : undefined}
+          aria-controls={hasPanel && results.length ? listId : undefined}
           aria-expanded={hasPanel}
-          aria-activedescendant={activeIndex >= 0 ? `${listId}-${activeIndex}` : undefined}
+          aria-activedescendant={
+            hasPanel && results[activeIndex] ? `${listId}-${activeIndex}` : undefined
+          }
           autoComplete="off"
-          maxLength={onSelectToilet ? 100 : undefined}
+          maxLength={mapSearch ? 100 : undefined}
           disabled={disabled}
           className="place-search-input placeholder:text-ink-soft min-w-0 flex-1 appearance-none border-0 bg-transparent px-2 text-[15px] outline-none disabled:cursor-not-allowed any-pointer-coarse:text-base"
         />
+        {mapSearch && query && (
+          <button
+            type="button"
+            aria-label={t('search.clear')}
+            onClick={() => {
+              mapSearch.search('');
+              closeResults();
+            }}
+            className={`text-ink-soft hover:bg-foam flex shrink-0 items-center justify-center rounded-full ${mapActionSize}`}
+          >
+            <CloseIcon width={18} height={18} />
+          </button>
+        )}
         <kbd
           aria-hidden="true"
-          className={`map-desktop:size-8 map-desktop:px-1 ml-1 hidden h-6 min-w-6 shrink-0 items-center justify-center rounded-md border px-1.5 text-[13px] font-semibold sm:flex ${
-            focused ? 'border-water text-water' : 'border-water/50 text-water/50'
-          }`}
+          className={`hidden shrink-0 items-center justify-center rounded-md border text-[13px] font-semibold sm:flex ${
+            mapSearch ? 'size-7' : 'map-desktop:size-8 map-desktop:px-1 ml-1 h-6 min-w-6 px-1.5'
+          } ${focused ? 'border-water text-water' : 'border-water/50 text-water/50'}`}
         >
           {focused ? 'Esc' : '/'}
         </kbd>
         <button
           type="submit"
           disabled={!query.trim() || disabled || loading}
-          className="text-water hover:bg-foam flex size-8 shrink-0 items-center justify-center rounded-full disabled:cursor-not-allowed disabled:opacity-50"
+          className={`text-water hover:bg-foam flex shrink-0 items-center justify-center rounded-full disabled:cursor-not-allowed disabled:opacity-50 ${mapSearch ? mapActionSize : 'size-8'}`}
           aria-label={t('search.submit')}
         >
           <SearchIcon width={24} height={24} />

@@ -2,12 +2,13 @@ import { api } from '@/features/api/client';
 import { SEOUL_BOUNDS } from '@/features/toilets/schemas';
 import type { ToiletPin } from '@/features/toilets/types';
 
-type Coordinates = { lat: number; lng: number };
+export type Coordinates = { lat: number; lng: number };
 export type PlaceSearchResult = Coordinates & { id: string; label: string; address: string };
 export type ServiceResults = { available: boolean; results: PlaceSearchResult[] };
 
 // The location picker shows these matches in its scrollable panel.
 export const SEARCH_PAGE_SIZE = 15;
+export const SEARCH_DEBOUNCE_MS = 300;
 const LOCATION_TIMEOUT_MS = 5000;
 
 export function validCoordinate(value: string) {
@@ -139,81 +140,38 @@ export async function hasPlaceOutsideSeoul(
   return results.length > 0 && results.every((result) => !isWithinSeoulBounds(result));
 }
 
-function isInSeoul(place: PlaceSearchResult) {
-  // The rectangle also covers parts of neighboring cities.
-  return isWithinSeoulBounds(place) && /^서울(?:특별시)?\s/.test(place.address);
-}
-
-type ToiletSearchResponse = {
-  results: { toilet: ToiletPin; address: string | null; distanceM: number | null }[];
-};
-
-export type ToiletSearchSummary = {
-  nearby: boolean;
-  distanceFrom: 'user' | 'place' | null;
-  canSortByPlace: boolean;
-};
-
-export async function searchMapToilets(
-  query: string,
-  filters: string,
-  userLocation: Coordinates | null,
-  signal: AbortSignal,
-  preferPlace = false,
-): Promise<ToiletSearchResponse & ToiletSearchSummary> {
+export async function searchMapPlaces(query: string, signal: AbortSignal): Promise<ServiceResults> {
   const normalizedQuery = normalize(query);
   const alias = stationAliases.get(normalizedQuery);
-  const isStation = normalizedQuery.endsWith(' station') || normalizedQuery.endsWith('역');
-  const options: kakao.maps.services.PlacesSearchOptions = { rect: seoulRect };
-  if (isStation) options.category_group_code = 'SW8';
-  const places = await searchPlaces(alias ?? query, options, signal);
-  signal.throwIfAborted();
-
-  const keyword = alias ?? normalizedQuery;
-  const matches = places.results.filter(isInSeoul);
-  const exactPlace = matches.find(({ label, address }) => {
-    const name = normalize(label);
-    return (
-      name === keyword ||
-      normalize(address) === keyword ||
-      (isStation && name.startsWith(`${keyword} `))
-    );
-  });
-  const center = exactPlace ?? matches[0];
-  const placeOrigin = preferPlace ? center : undefined;
-  const distanceFrom = placeOrigin ? 'place' : userLocation ? 'user' : null;
-  const fetchToilets = (sortOrigin?: Coordinates | null, searchCenter?: Coordinates) => {
-    const params = new URLSearchParams(filters);
-    params.set('q', query);
-    if (sortOrigin) {
-      params.set('sortLat', String(sortOrigin.lat));
-      params.set('sortLng', String(sortOrigin.lng));
-    }
-    if (searchCenter) {
-      params.set('lat', String(searchCenter.lat));
-      params.set('lng', String(searchCenter.lng));
-    }
-    return api<ToiletSearchResponse>(`/api/toilets/search?${params}`, { signal });
-  };
-
-  // Fuzzy place matches can also be catalog name or address searches. Keep those text matches
-  // when available. Otherwise use Kakao's first relevant location as the single search center.
-  if (!center || (!exactPlace && !alias)) {
-    const direct = await fetchToilets(placeOrigin ?? userLocation);
-    if (direct.results.length) {
-      return { ...direct, nearby: false, distanceFrom, canSortByPlace: Boolean(center) };
-    }
-  }
-
-  if (!center) {
-    if (!places.available) throw new Error('Location search unavailable');
-    return { results: [], nearby: false, distanceFrom, canSortByPlace: false };
-  }
-
+  const places = await searchPlaces(alias ?? query, { rect: seoulRect }, signal);
+  const seen = new Set<string>();
   return {
-    ...(await fetchToilets(placeOrigin ? null : userLocation, center)),
-    nearby: true,
-    distanceFrom: distanceFrom ?? 'place',
-    canSortByPlace: true,
+    ...places,
+    results: places.results.filter((place) => {
+      // Kakao's search rectangle includes parts of neighboring cities.
+      if (!isWithinSeoulBounds(place) || !/^서울(?:특별시)?\s/.test(place.address)) return false;
+      if (seen.has(place.id)) return false;
+      seen.add(place.id);
+      return true;
+    }),
   };
+}
+
+export type ToiletSearchResult = { toilet: ToiletPin; address: string | null; distanceM: number };
+export type DistanceOrigin = 'user' | 'place';
+
+export function searchNearbyToilets(place: Coordinates, filters: string, signal: AbortSignal) {
+  const params = new URLSearchParams(filters);
+  params.set('lat', String(place.lat));
+  params.set('lng', String(place.lng));
+  return api<{ results: ToiletSearchResult[] }>(`/api/toilets/search?${params}`, { signal });
+}
+
+export function distanceBetween(a: Coordinates, b: Coordinates) {
+  const radians = Math.PI / 180;
+  const sinLat = Math.sin(((b.lat - a.lat) * radians) / 2);
+  const sinLng = Math.sin(((b.lng - a.lng) * radians) / 2);
+  const haversine =
+    sinLat ** 2 + Math.cos(a.lat * radians) * Math.cos(b.lat * radians) * sinLng ** 2;
+  return 2 * 6_371_000 * Math.asin(Math.sqrt(Math.max(0, Math.min(1, haversine))));
 }
