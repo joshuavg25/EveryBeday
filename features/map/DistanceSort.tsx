@@ -101,11 +101,12 @@ export function DistanceSort({
   return (
     <div
       ref={containerRef}
-      className="ms-auto max-w-full"
+      className="ms-auto min-w-0"
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
       }}
     >
+      {/* Extend the touch target 6px above and below the visible button. */}
       <button
         ref={triggerRef}
         type="button"
@@ -123,13 +124,13 @@ export function DistanceSort({
             openMenu(event.key === 'ArrowUp' ? options.length - 1 : 0);
           }
         }}
-        className="border-ink-soft/35 hover:border-ink-soft/70 hover:bg-mist aria-expanded:border-water/70 aria-expanded:text-ink flex min-h-10 max-w-full cursor-pointer items-center gap-2 rounded-lg border px-2.5 py-1.5 text-start transition-colors aria-disabled:cursor-wait"
+        className="border-ink-soft/35 hover:border-ink-soft/70 hover:bg-mist aria-expanded:border-water/70 aria-expanded:text-ink relative flex min-h-8 max-w-full cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-0.5 text-start text-xs transition-colors aria-disabled:cursor-wait any-pointer-coarse:after:absolute any-pointer-coarse:after:inset-x-0 any-pointer-coarse:after:-inset-y-[7px]"
       >
-        <TriggerIcon width={17} height={17} className="text-water shrink-0" />
-        <span>{t(currentOption?.label ?? 'search.sortByDistance')}</span>
+        <TriggerIcon width={14} height={14} className="text-water shrink-0" />
+        <span className="wrap-anywhere">{t(currentOption?.label ?? 'search.sortByDistance')}</span>
         <ChevronDownIcon
-          width={16}
-          height={16}
+          width={14}
+          height={14}
           className={`shrink-0 ${open ? 'rotate-180' : ''}`}
         />
       </button>

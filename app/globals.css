@@ -111,6 +111,13 @@ body {
   outline-offset: 0;
 }
 
+/* Suppress double-tap zoom on controls while allowing native scrolling and pinch zoom. */
+@media (any-pointer: coarse) {
+  .map-screen :where(button, a[href], input, textarea, select, label) {
+    touch-action: manipulation;
+  }
+}
+
 /* The sheet slides up when a toilet is picked: motion that answers the tap */
 @keyframes sheet-up {
   from {
