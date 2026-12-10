@@ -36,6 +36,7 @@ export function ToiletSheet({
   return (
     <section
       ref={sheetRef}
+      data-search-camera-obstacle="bottom"
       tabIndex={-1}
       aria-label={name}
       style={{ outline: 'none' }}

@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -16,9 +17,12 @@ import { api, errorMessage } from '@/features/api/client';
 import { AccountMenu } from '@/features/auth/AccountMenu';
 import type { ToiletPin } from '@/features/toilets/types';
 import { useI18n } from '@/i18n/I18nProvider';
-import { getPosition, PIN, SEOUL_CITY_HALL, useKakao } from './kakao';
+import { getPosition, PIN, PLACE_PIN, SEOUL_CITY_HALL, useKakao } from './kakao';
 import { PlaceSearch } from './PlaceSearch';
+import type { PlaceSearchResult } from './search';
 import { ToiletSheet } from './ToiletSheet';
+import { useMapSearch } from './useMapSearch';
+import { useSearchCamera } from './useSearchCamera';
 import {
   filterQuery,
   hasActiveFilters,
@@ -41,6 +45,7 @@ function subscribeToDesktopLayout(onChange: () => void) {
 
 const isDesktopLayout = () => window.matchMedia(desktopQuery).matches;
 const isDesktopOnServer = () => false;
+const noTargets: LatLng[] = [];
 
 // The home screen: a full-screen map with filters on top, the "nearest bidet" action at the
 // bottom, and a sheet that slides up when a pin is tapped.
@@ -64,16 +69,21 @@ export function MapScreen() {
   const [filtersCloseImmediately, setFiltersCloseImmediately] = useState(false);
   const [searchResultsOpen, setSearchResultsOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const screenRef = useRef<HTMLDivElement>(null);
   const searchControlsRef = useRef<HTMLDivElement>(null);
   const sheetContainerRef = useRef<HTMLDivElement>(null);
   const keepPinInView = useRef(false);
+  const keepSearchPinsInView = useRef(false);
   const cameraRequest = useRef(0);
   const openingLocationRequest = useRef<ReturnType<typeof getPosition>>(undefined);
   const toastTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const filterCloseAnimationFrame = useRef<number>(undefined);
 
-  const { toilets, failed, settled } = useToilets(bbox, filters, version);
-  const latest = selected && toilets.find((toilet) => toilet.id === selected.id);
+  const search = useMapSearch(filterQuery(filters), version, myLocation);
+  const searchActive = search.stage !== 'idle';
+  const { place, placeMarkers, toiletMarkers } = search;
+  const { toilets, failed, settled } = useToilets(searchActive ? null : bbox, filters, version);
+  const latest = selected && !searchActive && toilets.find((toilet) => toilet.id === selected.id);
   const current = selected && latest ? { ...selected, ...latest } : selected;
 
   // The open toilet may be outside the loaded pins (e.g. picked with "Nearest bidet"), so also
@@ -103,6 +113,7 @@ export function MapScreen() {
     (target: LatLng, level: number) => {
       if (!map) return;
       keepPinInView.current = false;
+      keepSearchPinsInView.current = false;
       map.setLevel(level);
       map.panTo(new kakao.maps.LatLng(target.lat, target.lng));
     },
@@ -119,9 +130,10 @@ export function MapScreen() {
   }, []);
 
   const select = useCallback(
-    (toilet: ToiletPin, level?: number) => {
+    (toilet: ToiletPin, level?: number, searched = false) => {
       cameraRequest.current += 1;
-      keepPinInView.current = true;
+      keepPinInView.current = !searched;
+      keepSearchPinsInView.current = searched;
       setSelected(toilet);
       setFiltersOpen(false);
       setSearchResultsOpen(false);
@@ -133,6 +145,25 @@ export function MapScreen() {
 
   const pinLat = current?.lat;
   const pinLng = current?.lng;
+  const resultTargets = useMemo(() => {
+    if (search.nearbyLoading) return noTargets;
+    return [...(place ? [place] : placeMarkers), ...toiletMarkers.map(({ toilet }) => toilet)];
+  }, [place, placeMarkers, search.nearbyLoading, toiletMarkers]);
+  const selectedTargets = useMemo(
+    () =>
+      searchActive && pinLat !== undefined && pinLng !== undefined
+        ? [...(place ? [place] : []), { lat: pinLat, lng: pinLng }]
+        : null,
+    [pinLat, pinLng, place, searchActive],
+  );
+  useSearchCamera(
+    map,
+    screenRef,
+    selectedTargets ?? resultTargets,
+    keepSearchPinsInView,
+    searchResultsOpen,
+    sheetFocusVersion,
+  );
   useLayoutEffect(() => {
     if (!map) return;
     const node = map.getNode();
@@ -175,17 +206,32 @@ export function MapScreen() {
     return () => observer.disconnect();
   }, [map, pinLat, pinLng, searchResultsOpen, sheetFocusVersion]);
 
-  // Ask for the user's position, remember it, and optionally complain when it's unavailable
-  const locate = useCallback(
-    async (options: { quiet?: boolean } = {}) => {
-      const position = await (openingLocationRequest.current ?? getPosition());
-      if (position) setMyLocation(position);
-      else if (!options.quiet) showToast(t('map.locationOff'));
-      return position;
-    },
-    [showToast, t],
-  );
-  const locateForSearch = useCallback(() => locate({ quiet: true }), [locate]);
+  useEffect(() => {
+    if (!map) return;
+    const node = map.getNode();
+    const stopSearchFraming = () => {
+      keepSearchPinsInView.current = false;
+      cameraRequest.current += 1;
+    };
+    const handlePinch = (event: TouchEvent) => {
+      if (event.touches.length > 1) stopSearchFraming();
+    };
+    node.addEventListener('wheel', stopSearchFraming, { capture: true, passive: true });
+    node.addEventListener('touchstart', handlePinch, { capture: true, passive: true });
+    node.addEventListener('dblclick', stopSearchFraming, true);
+    return () => {
+      node.removeEventListener('wheel', stopSearchFraming, true);
+      node.removeEventListener('touchstart', handlePinch, true);
+      node.removeEventListener('dblclick', stopSearchFraming, true);
+    };
+  }, [map]);
+
+  const locate = useCallback(async () => {
+    const position = await (openingLocationRequest.current ?? getPosition());
+    if (position) setMyLocation(position);
+    else showToast(t('map.locationOff'));
+    return position;
+  }, [showToast, t]);
   const canRequestLocation =
     map !== null &&
     window.isSecureContext &&
@@ -232,6 +278,7 @@ export function MapScreen() {
         showToast(t('map.nearestNone'));
         return;
       }
+      search.search('');
       select(nearest, 3);
     } catch (err) {
       if (requestId === cameraRequest.current) showToast(errorMessage(t, err));
@@ -240,11 +287,47 @@ export function MapScreen() {
     }
   }
 
+  function updateFilters(update: (current: MapFilters) => MapFilters) {
+    if (place) {
+      closeSelection();
+      keepSearchPinsInView.current = true;
+    }
+    setFilters(update);
+  }
+
   const toggle = (key: 'open24h' | 'free' | 'wheelchair' | 'verified') =>
-    setFilters((f) => ({ ...f, [key]: !f[key] }));
+    updateFilters((f) => ({ ...f, [key]: !f[key] }));
   const toggleGender = (gender: 'male' | 'female') =>
-    setFilters((f) => ({ ...f, gender: f.gender === gender ? null : gender }));
+    updateFilters((f) => ({ ...f, gender: f.gender === gender ? null : gender }));
+
+  function startSearch(query: string, immediate?: boolean) {
+    cameraRequest.current += 1;
+    if (query.trim() || searchActive) closeSelection();
+    keepSearchPinsInView.current = Boolean(query.trim());
+    search.search(query, immediate);
+  }
+
+  function selectPlace(result: PlaceSearchResult) {
+    cameraRequest.current += 1;
+    closeSelection();
+    keepSearchPinsInView.current = true;
+    search.selectPlace(result);
+    handleSearchPanelOpenRequest();
+    setSearchResultsOpen(true);
+  }
+
+  function backToPlaces() {
+    closeSelection();
+    keepSearchPinsInView.current = true;
+    search.back();
+  }
+
   const handleSearchPanelOpenRequest = useCallback(() => {
+    if (searchActive && selected) {
+      closeSelection();
+      keepSearchPinsInView.current = true;
+    }
+    if (!filtersOpen) return;
     setFiltersCloseImmediately(true);
     setFiltersOpen(false);
     if (filterCloseAnimationFrame.current !== undefined) {
@@ -254,7 +337,7 @@ export function MapScreen() {
       filterCloseAnimationFrame.current = undefined;
       setFiltersCloseImmediately(false);
     });
-  }, []);
+  }, [closeSelection, filtersOpen, searchActive, selected]);
   const toggleFilterMenu = useCallback(() => {
     const willOpen = !filtersOpen;
     if (willOpen) setSearchResultsOpen(false);
@@ -276,16 +359,18 @@ export function MapScreen() {
     );
   }
 
-  const status = failed
-    ? t('map.fetchError')
-    : settled && toilets.length === 0 && !selected
-      ? hasActiveFilters(filters)
-        ? t('map.emptyFiltered')
-        : t('map.empty')
-      : null;
+  const status = searchActive
+    ? null
+    : failed
+      ? t('map.fetchError')
+      : settled && toilets.length === 0 && !selected
+        ? hasActiveFilters(filters)
+          ? t('map.emptyFiltered')
+          : t('map.empty')
+        : null;
 
   return (
-    <div className="map-screen relative h-dvh w-full overflow-hidden">
+    <div ref={screenRef} className="map-screen relative h-dvh w-full overflow-hidden">
       {sdkLoading ? (
         <div className="bg-foam h-full w-full animate-pulse" />
       ) : (
@@ -308,21 +393,52 @@ export function MapScreen() {
           onClick={closeSelection}
           onDragStart={() => {
             keepPinInView.current = false;
+            keepSearchPinsInView.current = false;
+            cameraRequest.current += 1;
           }}
         >
-          <MarkerClusterer averageCenter minLevel={8}>
-            {toilets
-              .filter((toilet) => toilet.id !== selected?.id)
-              .map((toilet) => (
-                <MapMarker
-                  key={toilet.id}
-                  position={{ lat: toilet.lat, lng: toilet.lng }}
-                  title={toiletName(toilet, locale)}
-                  image={toilet.status === 'pending' ? PIN.unverified : PIN.verified}
-                  onClick={() => select(toilet)}
-                />
-              ))}
-          </MarkerClusterer>
+          {!searchActive && (
+            <MarkerClusterer averageCenter minLevel={8}>
+              {toilets
+                .filter((toilet) => toilet.id !== selected?.id)
+                .map((toilet) => (
+                  <MapMarker
+                    key={toilet.id}
+                    position={{ lat: toilet.lat, lng: toilet.lng }}
+                    title={toiletName(toilet, locale)}
+                    image={toilet.status === 'pending' ? PIN.unverified : PIN.verified}
+                    onClick={() => select(toilet)}
+                  />
+                ))}
+            </MarkerClusterer>
+          )}
+
+          {(place ? [place] : placeMarkers).map((result) => (
+            <MapMarker
+              key={result.id}
+              position={result}
+              title={result.label}
+              image={place ? PLACE_PIN.selected : PLACE_PIN.result}
+              zIndex={place ? 8 : 6}
+              clickable
+              onClick={() => selectPlace(result)}
+            />
+          ))}
+
+          {/* Draw toilets above the blue halo so coincident toilet pins stay clickable. */}
+          {toiletMarkers.map(({ toilet }) =>
+            toilet.id === selectedId ? null : (
+              <MapMarker
+                key={toilet.id}
+                position={toilet}
+                title={toiletName(toilet, locale)}
+                image={toilet.status === 'pending' ? PIN.unverified : PIN.verified}
+                zIndex={9}
+                clickable
+                onClick={() => select(toilet, undefined, true)}
+              />
+            ),
+          )}
 
           {/* The picked toilet is drawn on its own so it never disappears into a cluster */}
           {current && (
@@ -331,7 +447,8 @@ export function MapScreen() {
               title={toiletName(current, locale)}
               image={PIN.selected}
               zIndex={10}
-              onClick={() => select(current)}
+              clickable={searchActive ? true : undefined}
+              onClick={() => select(current, undefined, searchActive)}
             />
           )}
 
@@ -346,17 +463,24 @@ export function MapScreen() {
       {/* Top: brand, place search, account menu, filters. Empty areas let touches through. */}
       <div className="map-short:grid map-short:grid-cols-[auto_minmax(0,1fr)_auto] map-short:gap-2 map-short:space-y-0 pointer-events-none absolute inset-x-0 top-0 z-20 space-y-2.5 px-3 pt-[calc(0.75rem+env(safe-area-inset-top))]">
         <div className="map-short:contents flex items-center justify-between">
-          <h1 className="map-short:col-start-1 map-short:row-start-1 map-short:w-11 map-short:justify-center map-short:px-0 shadow-float text-ink bg-surface pointer-events-auto flex h-11 items-center gap-1.5 rounded-full pr-4 pl-3 text-[17px] font-bold tracking-tight">
+          <h1
+            data-search-camera-obstacle
+            className="map-short:col-start-1 map-short:row-start-1 map-short:w-11 map-short:justify-center map-short:px-0 shadow-float text-ink bg-surface pointer-events-auto flex h-11 items-center gap-1.5 rounded-full pr-4 pl-3 text-[17px] font-bold tracking-tight"
+          >
             <DropletIcon className="text-water" fill="currentColor" strokeWidth={0} />
             <span className="map-short:sr-only">{t('common.appName')}</span>
           </h1>
-          <div className="map-short:col-start-3 map-short:row-start-1 pointer-events-auto">
+          <div
+            data-search-camera-obstacle
+            className="map-short:col-start-3 map-short:row-start-1 pointer-events-auto"
+          >
             <AccountMenu />
           </div>
         </div>
 
         <div
           ref={searchControlsRef}
+          data-search-camera-obstacle="top"
           className="map-desktop:flex-col map-desktop:items-stretch map-short:col-start-2 map-short:row-start-1 pointer-events-none relative mx-auto flex w-full max-w-xl items-start gap-2"
         >
           <button
@@ -372,6 +496,7 @@ export function MapScreen() {
 
           <div
             id="map-filters"
+            data-search-camera-obstacle="top"
             role="group"
             aria-label={t('filters.label')}
             inert={!isDesktop && !filtersOpen}
@@ -407,10 +532,8 @@ export function MapScreen() {
 
           <PlaceSearch
             disabled={sdkLoading || !map}
-            toiletFilters={filterQuery(filters)}
-            userLocation={myLocation}
-            onRequestSortLocation={canRequestLocation ? locateForSearch : undefined}
-            onSelectToilet={(toilet) => select(toilet, 3)}
+            mapSearch={{ ...search, search: startSearch, selectPlace, back: backToPlaces }}
+            onSelectToilet={(toilet) => select(toilet, undefined, true)}
             onEscape={current ? requestSheetFocus : undefined}
             onResultsOpenChange={setSearchResultsOpen}
             onResultsOpenRequest={handleSearchPanelOpenRequest}
@@ -444,6 +567,7 @@ export function MapScreen() {
           {!selected && (
             <button
               type="button"
+              data-search-camera-obstacle="bottom"
               onClick={findNearest}
               disabled={finding || !map}
               className="shadow-float bg-action text-on-action hover:bg-action-deep pointer-events-auto flex min-h-12 items-center gap-2 rounded-full pr-6 pl-5 text-base font-semibold disabled:opacity-70"
@@ -453,6 +577,7 @@ export function MapScreen() {
             </button>
           )}
           <div
+            data-search-camera-obstacle
             className={`pointer-events-auto flex flex-col gap-2.5 ${selected ? 'sm:fixed sm:right-3 sm:bottom-8' : ''}`}
           >
             <Link
@@ -476,7 +601,7 @@ export function MapScreen() {
         </div>
 
         {current && (
-          <div ref={sheetContainerRef} className="flow-root">
+          <div ref={sheetContainerRef} data-search-camera-sheet className="flow-root">
             <ToiletSheet
               key={current.id}
               toilet={current}

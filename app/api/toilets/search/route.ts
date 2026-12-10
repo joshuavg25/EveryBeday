@@ -15,7 +15,7 @@ const originSchema = z.object({ lat: coordinate(-90, 90), lng: coordinate(-180, 
 export const GET = handle(async (request: NextRequest) => {
   const params = request.nextUrl.searchParams;
   const query = params.get('q')?.trim() ?? '';
-  if (!query || query.length > 100) throw new ApiError(400, 'invalid_input');
+  if (query.length > 100) throw new ApiError(400, 'invalid_input');
   const filters = filterSchema.parse(Object.fromEntries(params));
   const sortOrigin =
     params.has('sortLat') || params.has('sortLng')
@@ -27,5 +27,6 @@ export const GET = handle(async (request: NextRequest) => {
       results: await searchToiletsNear(center, sortOrigin ?? center, filters),
     });
   }
-  return NextResponse.json({ results: await searchToilets(query, filters, sortOrigin) });
+  if (!query) throw new ApiError(400, 'invalid_input');
+  return NextResponse.json(await searchToilets(query, filters, sortOrigin));
 });

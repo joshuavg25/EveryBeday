@@ -17,6 +17,15 @@ export const PIN = {
   selected: pinImage('pin-selected', 1.25),
 };
 
+export const PLACE_PIN = {
+  result: pinImage('place'),
+  selected: {
+    src: '/markers/place-selected.svg',
+    size: { width: 52, height: 52 },
+    options: { offset: { x: 26, y: 44 } },
+  },
+};
+
 // Loads the Kakao Maps SDK once for the whole app. Every map on the site calls this with the
 // same options: "clusterer" groups nearby pins, "services" turns coordinates into addresses.
 export function useKakao() {

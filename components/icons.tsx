@@ -56,6 +56,18 @@ export const PeopleIcon = (p: IconProps) => (
   </Icon>
 );
 
+export const RestroomIcon = (p: IconProps) => (
+  <Icon viewBox="0 0 28 24" strokeWidth="1.35" {...p}>
+    <circle cx="6" cy="4" r="1.75" />
+    <path d="M4 7.5h4a2 2 0 0 1 2 2V14H8.5v2h-5v-2H2V9.5a2 2 0 0 1 2-2ZM4.5 16v5.5M7.5 16v5.5" />
+    <path d="M14 2.5v19" strokeWidth="1" />
+    <g transform="translate(4)">
+      <circle cx="18" cy="4" r="1.75" />
+      <path d="M17 7.5h2a2 2 0 0 1 1.9 1.4l1.6 5.1h-1.8l.8 2h-7l.8-2h-1.8l1.6-5.1A2 2 0 0 1 17 7.5ZM16.5 16v5.5M19.5 16v5.5" />
+    </g>
+  </Icon>
+);
+
 export const WheelchairIcon = (p: IconProps) => (
   <Icon {...p}>
     <circle cx="10" cy="4.500" r="1.500" />
