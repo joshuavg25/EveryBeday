@@ -28,5 +28,5 @@ export const GET = handle(async (request: NextRequest) => {
     });
   }
   if (!query) throw new ApiError(400, 'invalid_input');
-  return NextResponse.json({ results: await searchToilets(query, filters, sortOrigin) });
+  return NextResponse.json(await searchToilets(query, filters, sortOrigin));
 });

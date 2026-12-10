@@ -146,16 +146,15 @@ export function MapScreen() {
   const pinLat = current?.lat;
   const pinLng = current?.lng;
   const resultTargets = useMemo(() => {
-    if (!place) return placeMarkers;
-    if (search.loading) return noTargets;
-    return [place, ...toiletMarkers.map(({ toilet }) => toilet)];
-  }, [place, placeMarkers, search.loading, toiletMarkers]);
+    if (search.nearbyLoading) return noTargets;
+    return [...(place ? [place] : placeMarkers), ...toiletMarkers.map(({ toilet }) => toilet)];
+  }, [place, placeMarkers, search.nearbyLoading, toiletMarkers]);
   const selectedTargets = useMemo(
     () =>
-      place && pinLat !== undefined && pinLng !== undefined
-        ? [place, { lat: pinLat, lng: pinLng }]
+      searchActive && pinLat !== undefined && pinLng !== undefined
+        ? [...(place ? [place] : []), { lat: pinLat, lng: pinLng }]
         : null,
-    [pinLat, pinLng, place],
+    [pinLat, pinLng, place, searchActive],
   );
   useSearchCamera(
     map,
@@ -324,7 +323,7 @@ export function MapScreen() {
   }
 
   const handleSearchPanelOpenRequest = useCallback(() => {
-    if (place && selected) {
+    if (searchActive && selected) {
       closeSelection();
       keepSearchPinsInView.current = true;
     }
@@ -338,7 +337,7 @@ export function MapScreen() {
       filterCloseAnimationFrame.current = undefined;
       setFiltersCloseImmediately(false);
     });
-  }, [closeSelection, filtersOpen, place, selected]);
+  }, [closeSelection, filtersOpen, searchActive, selected]);
   const toggleFilterMenu = useCallback(() => {
     const willOpen = !filtersOpen;
     if (willOpen) setSearchResultsOpen(false);
@@ -448,8 +447,8 @@ export function MapScreen() {
               title={toiletName(current, locale)}
               image={PIN.selected}
               zIndex={10}
-              clickable={place ? true : undefined}
-              onClick={() => select(current, undefined, Boolean(place))}
+              clickable={searchActive ? true : undefined}
+              onClick={() => select(current, undefined, searchActive)}
             />
           )}
 

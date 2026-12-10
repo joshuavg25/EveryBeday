@@ -5,19 +5,28 @@ import {
   distanceBetween,
   SEARCH_DEBOUNCE_MS,
   searchMapPlaces,
+  searchMapToilets,
   searchNearbyToilets,
   type Coordinates,
   type DistanceOrigin,
   type PlaceSearchResult,
   type ServiceResults,
+  type ToiletKeywordResults,
   type ToiletSearchResult,
 } from './search';
 
-type PlaceStage = { stage: 'places'; query: string; response: ServiceResults | null };
+type SearchRequest = { query: string };
 type SearchSession =
   | { stage: 'idle'; query: string }
-  | PlaceStage
-  | { stage: 'nearby'; previous: PlaceStage; place: PlaceSearchResult };
+  | { stage: 'results'; request: SearchRequest }
+  | { stage: 'nearby'; request: SearchRequest; place: PlaceSearchResult };
+
+type KeywordResponse = {
+  request: SearchRequest;
+  filters: string;
+  version: number;
+  data: ToiletKeywordResults | null;
+};
 
 type NearbyResponse = {
   place: PlaceSearchResult;
@@ -28,31 +37,71 @@ type NearbyResponse = {
 
 const emptyPlaces: PlaceSearchResult[] = [];
 const emptyToilets: ToiletSearchResult[] = [];
+const emptyMatches: ToiletKeywordResults['results'] = [];
 
 export function useMapSearch(filters: string, version: number, userLocation: Coordinates | null) {
   const [session, setSession] = useState<SearchSession>({ stage: 'idle', query: '' });
+  const [readyRequest, setReadyRequest] = useState<SearchRequest | null>(null);
+  const [placeResponse, setPlaceResponse] = useState<{
+    request: SearchRequest;
+    data: ServiceResults;
+  } | null>(null);
+  const [keywordResponse, setKeywordResponse] = useState<KeywordResponse | null>(null);
+  const [placeAttempt, setPlaceAttempt] = useState(0);
+  const [toiletAttempt, setToiletAttempt] = useState(0);
   const [nearby, setNearby] = useState<NearbyResponse | null>(null);
   const [sort, setSort] = useState<DistanceOrigin>('place');
-  const pendingSearch = useRef<AbortController>(null);
   const debounceTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const request = session.stage === 'idle' ? null : session.request;
+  const ready = readyRequest === request ? readyRequest : null;
   const place = session.stage === 'nearby' ? session.place : null;
-  const placeStage = session.stage === 'nearby' ? session.previous : session;
-  const placeMarkers =
-    placeStage.stage === 'places' ? (placeStage.response?.results ?? emptyPlaces) : emptyPlaces;
+  const placeData = placeResponse?.request === request ? placeResponse.data : null;
+  const placeMarkers = placeData?.results ?? emptyPlaces;
+  const keyword =
+    keywordResponse?.request === request &&
+    keywordResponse.filters === filters &&
+    keywordResponse.version === version
+      ? keywordResponse
+      : null;
+  const matchingToilets = keyword?.data?.results ?? emptyMatches;
   const nearbyResponse =
     place && nearby?.place === place && nearby.filters === filters && nearby.version === version
       ? nearby
       : null;
-  const toiletMarkers = nearbyResponse?.results ?? emptyToilets;
+  const nearbyToilets = nearbyResponse?.results ?? emptyToilets;
   const origin = userLocation ? sort : 'place';
 
-  useEffect(
-    () => () => {
-      clearTimeout(debounceTimer.current);
-      pendingSearch.current?.abort();
-    },
-    [],
-  );
+  useEffect(() => () => clearTimeout(debounceTimer.current), []);
+
+  useEffect(() => {
+    if (!ready) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    searchMapPlaces(ready.query.trim(), signal)
+      .then((data) => {
+        if (!signal.aborted) setPlaceResponse({ request: ready, data });
+      })
+      .catch(() => {
+        if (!signal.aborted) {
+          setPlaceResponse({ request: ready, data: { available: false, results: [] } });
+        }
+      });
+    return () => controller.abort();
+  }, [placeAttempt, ready]);
+
+  useEffect(() => {
+    if (!ready) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    searchMapToilets(ready.query.trim(), filters, signal)
+      .then((data) => {
+        if (!signal.aborted) setKeywordResponse({ request: ready, filters, version, data });
+      })
+      .catch(() => {
+        if (!signal.aborted) setKeywordResponse({ request: ready, filters, version, data: null });
+      });
+    return () => controller.abort();
+  }, [filters, ready, toiletAttempt, version]);
 
   useEffect(() => {
     if (!place) return;
@@ -70,37 +119,41 @@ export function useMapSearch(filters: string, version: number, userLocation: Coo
 
   function search(query: string, immediate = false) {
     clearTimeout(debounceTimer.current);
-    pendingSearch.current?.abort();
-    const trimmed = query.trim();
-    if (!trimmed) {
+    if (!query.trim()) {
       setSession({ stage: 'idle', query });
+      setReadyRequest(null);
+      setPlaceResponse(null);
+      setKeywordResponse(null);
+      setNearby(null);
       return;
     }
 
-    const controller = new AbortController();
-    const { signal } = controller;
-    pendingSearch.current = controller;
-    const request: PlaceStage = { stage: 'places', query, response: null };
-    setSession(request);
-    const run = async () => {
-      const response = await searchMapPlaces(trimmed, signal);
-      if (!signal.aborted) {
-        setSession((current) => (current === request ? { ...request, response } : current));
-      }
-    };
-    if (immediate) void run();
-    else debounceTimer.current = setTimeout(run, SEARCH_DEBOUNCE_MS);
+    const next = { query };
+    setSession({ stage: 'results', request: next });
+    if (immediate) setReadyRequest(next);
+    else debounceTimer.current = setTimeout(() => setReadyRequest(next), SEARCH_DEBOUNCE_MS);
   }
 
   function selectPlace(selected: PlaceSearchResult) {
-    if (session.stage !== 'places' || !placeMarkers.includes(selected)) return;
+    if (session.stage !== 'results' || !placeMarkers.includes(selected)) return;
     setNearby(null);
     setSort('place');
-    setSession({ stage: 'nearby', previous: session, place: selected });
+    setSession({ stage: 'nearby', request: session.request, place: selected });
   }
 
   function back() {
-    if (session.stage === 'nearby') setSession(session.previous);
+    if (session.stage === 'nearby') setSession({ stage: 'results', request: session.request });
+  }
+
+  function retryFailed() {
+    if (placeData?.available === false) {
+      setPlaceResponse(null);
+      setPlaceAttempt((attempt) => attempt + 1);
+    }
+    if (keyword?.data === null) {
+      setKeywordResponse(null);
+      setToiletAttempt((attempt) => attempt + 1);
+    }
   }
 
   const places = useMemo(() => {
@@ -111,29 +164,41 @@ export function useMapSearch(filters: string, version: number, userLocation: Coo
   }, [placeMarkers, userLocation]);
 
   const toilets = useMemo(() => {
-    if (origin === 'place' || !userLocation) return toiletMarkers;
-    return toiletMarkers
+    if (origin === 'place' || !userLocation) return nearbyToilets;
+    return nearbyToilets
       .map((result) => ({ ...result, distanceM: distanceBetween(userLocation, result.toilet) }))
       .sort((a, b) => a.distanceM - b.distanceM);
-  }, [origin, toiletMarkers, userLocation]);
+  }, [nearbyToilets, origin, userLocation]);
+
+  const toiletMatches = useMemo(() => {
+    if (!userLocation) return matchingToilets;
+    return matchingToilets
+      .map((result) => ({ ...result, distanceM: distanceBetween(userLocation, result.toilet) }))
+      .sort((a, b) => a.distanceM - b.distanceM);
+  }, [matchingToilets, userLocation]);
 
   return {
     stage: session.stage,
-    query: place?.label ?? placeStage.query,
-    loading: place
-      ? nearbyResponse === null
-      : placeStage.stage === 'places' && placeStage.response === null,
-    failed: place
-      ? nearbyResponse?.results === null
-      : placeStage.stage === 'places' && placeStage.response?.available === false,
+    query: place?.label ?? (session.stage === 'idle' ? session.query : session.request.query),
+    debouncing: request !== null && !ready,
+    nearbyLoading: place !== null && nearbyResponse === null,
+    nearbyFailed: nearbyResponse?.results === null,
+    placesLoading: request !== null && !placeData,
+    placesFailed: placeData?.available === false,
+    placesLimited: placeData?.limited === true,
+    toiletsLoading: request !== null && !keyword,
+    toiletsFailed: keyword?.data === null,
+    toiletsLimited: keyword?.data?.limited === true,
     place,
     placeMarkers,
-    toiletMarkers,
+    toiletMarkers: place ? nearbyToilets : matchingToilets,
     places,
     toilets,
+    toiletMatches,
     origin,
     canSortByUser: Boolean(userLocation),
     search,
+    retryFailed,
     selectPlace,
     back,
     setSort,

@@ -4,7 +4,11 @@ import type { ToiletPin } from '@/features/toilets/types';
 
 export type Coordinates = { lat: number; lng: number };
 export type PlaceSearchResult = Coordinates & { id: string; label: string; address: string };
-export type ServiceResults = { available: boolean; results: PlaceSearchResult[] };
+export type ServiceResults = {
+  available: boolean;
+  results: PlaceSearchResult[];
+  limited?: boolean;
+};
 
 // The location picker shows these matches in its scrollable panel.
 export const SEARCH_PAGE_SIZE = 15;
@@ -21,11 +25,16 @@ export function searchPlaces(
   query: string,
   options: kakao.maps.services.PlacesSearchOptions = {},
   signal?: AbortSignal,
+  allPages = false,
 ): Promise<ServiceResults> {
   return new Promise((resolve) => {
-    const unavailable = () => finish({ available: false, results: [] });
+    const results: PlaceSearchResult[] = [];
+    let received = 0;
+    let settled = false;
+    const unavailable = () => finish({ available: received > 0, results, limited: received > 0 });
     const timer = signal && setTimeout(unavailable, LOCATION_TIMEOUT_MS);
     function finish(result: ServiceResults) {
+      settled = true;
       clearTimeout(timer);
       signal?.removeEventListener('abort', unavailable);
       resolve(result);
@@ -36,27 +45,39 @@ export function searchPlaces(
     try {
       new kakao.maps.services.Places().keywordSearch(
         query,
-        (items, status) => {
+        (items, status, pagination) => {
+          if (settled) return;
+          if (status === kakao.maps.services.Status.ERROR) {
+            unavailable();
+            return;
+          }
           if (status !== kakao.maps.services.Status.OK) {
-            finish({ available: status !== kakao.maps.services.Status.ERROR, results: [] });
+            finish({ available: true, results });
             return;
           }
 
-          const results = items.flatMap((item) => {
+          received += items.length;
+          for (const item of items) {
             const lat = validCoordinate(item.y);
             const lng = validCoordinate(item.x);
-            if (lat === null || lng === null) return [];
-            return [
-              {
-                id: `place-${item.id}`,
-                label: item.place_name,
-                address: item.road_address_name || item.address_name,
-                lat,
-                lng,
-              },
-            ];
-          });
-          finish({ available: true, results });
+            if (lat === null || lng === null) continue;
+            results.push({
+              id: `place-${item.id}`,
+              label: item.place_name,
+              address: item.road_address_name || item.address_name,
+              lat,
+              lng,
+            });
+          }
+          if (allPages && pagination?.hasNextPage) {
+            try {
+              pagination.nextPage();
+            } catch {
+              unavailable();
+            }
+            return;
+          }
+          finish({ available: true, results, limited: pagination?.totalCount > received });
         },
         { size: SEARCH_PAGE_SIZE, ...options },
       );
@@ -143,7 +164,7 @@ export async function hasPlaceOutsideSeoul(
 export async function searchMapPlaces(query: string, signal: AbortSignal): Promise<ServiceResults> {
   const normalizedQuery = normalize(query);
   const alias = stationAliases.get(normalizedQuery);
-  const places = await searchPlaces(alias ?? query, { rect: seoulRect }, signal);
+  const places = await searchPlaces(alias ?? query, { rect: seoulRect }, signal, true);
   const seen = new Set<string>();
   return {
     ...places,
@@ -157,8 +178,19 @@ export async function searchMapPlaces(query: string, signal: AbortSignal): Promi
   };
 }
 
-export type ToiletSearchResult = { toilet: ToiletPin; address: string | null; distanceM: number };
+type ToiletMatch = { toilet: ToiletPin; address: string | null };
+export type ToiletSearchResult = ToiletMatch & { distanceM: number };
+export type ToiletKeywordResults = {
+  results: (ToiletMatch & { distanceM: number | null })[];
+  limited: boolean;
+};
 export type DistanceOrigin = 'user' | 'place';
+
+export function searchMapToilets(query: string, filters: string, signal: AbortSignal) {
+  const params = new URLSearchParams(filters);
+  params.set('q', query);
+  return api<ToiletKeywordResults>(`/api/toilets/search?${params}`, { signal });
+}
 
 export function searchNearbyToilets(place: Coordinates, filters: string, signal: AbortSignal) {
   const params = new URLSearchParams(filters);

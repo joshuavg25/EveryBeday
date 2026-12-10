@@ -137,8 +137,13 @@ export async function searchToilets(
       ),
     )
     .orderBy(...(sortOrigin ? [asc(distanceM)] : []), desc(toilets.status), asc(toilets.name))
-    .limit(TOILET_SEARCH_LIMIT);
-  return rows.map(({ address, distanceM, ...row }) => ({ toilet: toPin(row), address, distanceM }));
+    .limit(TOILET_SEARCH_LIMIT + 1);
+  return {
+    results: rows
+      .slice(0, TOILET_SEARCH_LIMIT)
+      .map(({ address, distanceM, ...row }) => ({ toilet: toPin(row), address, distanceM })),
+    limited: rows.length > TOILET_SEARCH_LIMIT,
+  };
 }
 
 export async function searchToiletsNear(
